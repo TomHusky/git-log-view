@@ -5,6 +5,7 @@
 // 列表是虚拟滚动的（只渲染可见行），滚到底自动加载下一页。
 
 import { GraphBuilder, type GraphRow } from "../shared/graph";
+import { el, icon, svgEl } from "./dom";
 import { treeFileIconEl } from "./fileIcons";
 import { clickMenuItem, Dropdown, menuState, PopupMenu, type MenuItem } from "./menu";
 import {
@@ -35,7 +36,6 @@ const ROW_H = 26;
 const LANE_W = 14;
 const OVERSCAN = 10;
 const PALETTE = 8;
-const SVG_NS = "http://www.w3.org/2000/svg";
 /** 视图比这窄（侧栏）：详情放到列表下面 */
 const NARROW_W = 640;
 /** 列表比这窄：不显示作者列，日期用短格式 */
@@ -44,62 +44,6 @@ const COMPACT_W = 560;
 const TINY_W = 240;
 
 // ================================================================ 小工具
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  cls?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
-  const e = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
-  return e;
-}
-
-type IconName = "chevron" | "folder" | "file" | "search" | "sidebar" | "tag" | "repo";
-
-/** 小图标（16×16 线框），颜色跟随 currentColor 或 CSS */
-function icon(name: IconName, cls = ""): SVGSVGElement {
-  const svg = svgEl("svg", { class: `icon icon-${name} ${cls}`.trim(), width: 16, height: 16, viewBox: "0 0 16 16" });
-  const add = (tag: "path" | "circle" | "rect", attrs: Record<string, string | number>): void => {
-    svg.appendChild(svgEl(tag, attrs));
-  };
-  switch (name) {
-    case "chevron":
-      add("path", { d: "M6 4l4 4-4 4" });
-      break;
-    case "folder":
-      add("path", { d: "M1.5 3.5h4.2l1.5 1.5h7.3v7.5h-13z" });
-      break;
-    case "file":
-      add("path", { d: "M3.5 1.5h5.5l3.5 3.5v9.5h-9z" });
-      add("path", { d: "M9 1.5V5h3.5" });
-      break;
-    case "search":
-      add("circle", { cx: 7, cy: 7, r: 4.5 });
-      add("path", { d: "M10.4 10.4L14 14" });
-      break;
-    case "sidebar":
-      add("rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1 });
-      add("path", { d: "M6 2.5v11" });
-      break;
-    case "repo":
-      add("path", { d: "M3.5 2h8.5a1 1 0 0 1 1 1v8.5H4.5a1 1 0 0 0-1 1z" });
-      add("path", { d: "M3.5 12.5a1 1 0 0 0 1 1H13" });
-      break;
-    case "tag":
-      add("path", { d: "M1.8 2.5v4.6l6.6 6.6 5.3-5.3-6.6-6.6H2.5z" });
-      add("circle", { cx: 4.8, cy: 5.3, r: 0.9 });
-      break;
-  }
-  return svg;
-}
 
 /** 树的展开箭头；open 为 null 表示没有子项（只占位） */
 function twisty(open: boolean | null): HTMLElement {
@@ -1306,6 +1250,14 @@ function openDiff(p: string): void {
   send({ type: "openDiff", hash: d.hash, parent: d.comparedTo, change });
 }
 
+/** 从这里打开的差异还开着：这时单击（或方向键切到）别的文件就直接切换差异，不用再双击 */
+let diffOpen = false;
+
+function clickFilePath(path: string, plain: boolean): void {
+  selectFile(path);
+  if (diffOpen && plain) openDiff(path);
+}
+
 filesEl.addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
   const openBtn = t.closest<HTMLElement>("[data-open]");
@@ -1321,7 +1273,7 @@ filesEl.addEventListener("click", (e) => {
     else collapsedDirs.add(p);
     renderDetails();
   } else {
-    selectFile(row.dataset.path ?? null);
+    clickFilePath(row.dataset.path ?? "", !e.shiftKey && !e.metaKey && !e.ctrlKey);
   }
 });
 filesEl.addEventListener("dblclick", (e) => {
@@ -1335,7 +1287,7 @@ filesEl.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const next = e.key === "ArrowDown" ? Math.min(rows.length - 1, cur + 1) : Math.max(0, cur - 1);
-    selectFile(rows[next].dataset.path ?? null);
+    clickFilePath(rows[next].dataset.path ?? "", true);
   } else if (e.key === "Enter" && selectedFile) {
     e.preventDefault();
     openDiff(selectedFile);
@@ -1490,8 +1442,12 @@ window.addEventListener("message", (ev: MessageEvent<ToWebview>) => {
     case "multi":
       onMulti(m);
       break;
+    case "diffOpen":
+      diffOpen = m.open;
+      break;
     case "test":
-      void runTest(m.action, m.arg);
+      // 测试钩子只在开发 / 测试构建里有，生产构建（npm run build / package）整段不打包
+      if (__TEST__) void runTest(m.action, m.arg);
       break;
   }
 });
@@ -1558,6 +1514,10 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       break;
     case "toggleFilters":
       filtersBtn.click();
+      break;
+    case "clickFile":
+      // 模拟单击右边变更文件树里的一个文件
+      clickFilePath(arg as string, true);
       break;
     case "toggleBranches":
       branchesBtn.click();
@@ -1634,6 +1594,7 @@ function report(): unknown {
   const detailsBox = detailsPane.getBoundingClientRect();
   const firstRow = rows[0]?.[1];
   return {
+    diffOpen,
     menu: menuState(),
     branches: {
       visible: shown(branchesPane),

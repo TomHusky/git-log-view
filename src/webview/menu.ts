@@ -3,6 +3,8 @@
 //   Dropdown：一个按钮 + PopupMenu，用法和 <select> 差不多（value / setItems / onChange）。
 // 颜色全部取 VS Code 的菜单主题变量，样式在 main.css 的「下拉菜单」一节。
 
+import { el, svgIcon } from "./dom";
+
 export interface MenuItem {
   value: string;
   label: string;
@@ -13,27 +15,8 @@ export interface MenuItem {
   title?: string;
 }
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function svg(path: string, cls: string): SVGSVGElement {
-  const s = document.createElementNS(SVG_NS, "svg");
-  s.setAttribute("viewBox", "0 0 16 16");
-  s.setAttribute("class", cls);
-  const p = document.createElementNS(SVG_NS, "path");
-  p.setAttribute("d", path);
-  s.appendChild(p);
-  return s;
-}
-
-const caret = (): SVGSVGElement => svg("M4 6.2l4 4 4-4", "dd-caret");
-const check = (): SVGSVGElement => svg("M3 8.4l3.3 3.3L13 5", "menu-check-icon");
-
-function div(cls: string, text?: string): HTMLDivElement {
-  const d = document.createElement("div");
-  d.className = cls;
-  if (text !== undefined) d.textContent = text;
-  return d;
-}
+const caret = (): SVGSVGElement => svgIcon(["M4 6.2l4 4 4-4"], "dd-caret");
+const check = (): SVGSVGElement => svgIcon(["M3 8.4l3.3 3.3L13 5"], "menu-check-icon");
 
 /** 同一时间只开一个菜单 */
 let current: PopupMenu | null = null;
@@ -53,8 +36,8 @@ export interface PopupOptions {
 }
 
 export class PopupMenu {
-  private readonly root = div("menu");
-  private readonly list = div("menu-list");
+  private readonly root = el("div", "menu");
+  private readonly list = el("div", "menu-list");
   private search: HTMLInputElement | undefined;
   private visible: MenuItem[] = [];
   private active = -1;
@@ -200,20 +183,20 @@ export class PopupMenu {
     this.visible.forEach((item, i) => {
       if (item.group !== group) {
         group = item.group;
-        if (group) this.list.appendChild(div("menu-group", group));
+        if (group) this.list.appendChild(el("div", "menu-group", group));
       }
-      const row = div(`menu-item${item.value === this.selected ? " selected" : ""}`);
+      const row = el("div", `menu-item${item.value === this.selected ? " selected" : ""}`);
       row.dataset.i = String(i);
       row.dataset.value = item.value;
       row.setAttribute("role", "option");
       if (item.title) row.title = item.title;
-      const mark = div("menu-check");
+      const mark = el("div", "menu-check");
       if (item.value === this.selected) mark.appendChild(check());
-      row.append(mark, div("menu-label", item.label));
-      if (item.hint) row.appendChild(div("menu-hint", item.hint));
+      row.append(mark, el("div", "menu-label", item.label));
+      if (item.hint) row.appendChild(el("div", "menu-hint", item.hint));
       this.list.appendChild(row);
     });
-    if (!this.visible.length) this.list.appendChild(div("menu-empty", this.opts.emptyText ?? "没有匹配的项"));
+    if (!this.visible.length) this.list.appendChild(el("div", "menu-empty", this.opts.emptyText ?? "没有匹配的项"));
     if (resetActive) {
       const sel = this.visible.findIndex((i) => i.value === this.selected);
       this.active = this.opts.capture === false ? -1 : sel >= 0 ? sel : this.search ? 0 : -1;

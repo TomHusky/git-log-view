@@ -51,7 +51,7 @@ export interface GitOptions {
   timeoutMs?: number;
 }
 
-export function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<Buffer> {
+function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(gitPath, [...BASE_ARGS, ...args], {
       cwd,
@@ -136,7 +136,7 @@ export function parseTrack(s: string): { ahead: number; behind: number; gone: bo
   };
 }
 
-export function parseRefs(out: string): Ref[] {
+function parseRefs(out: string): Ref[] {
   const refs: Ref[] = [];
   /** origin/HEAD 这类指针指向的远程分支短名：origin/main */
   const remoteDefaults = new Set<string>();
@@ -190,7 +190,7 @@ export async function getUserName(root: string): Promise<string> {
 
 const LOG_FORMAT = "--format=%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s";
 
-export function parseLog(out: string): Commit[] {
+function parseLog(out: string): Commit[] {
   const commits: Commit[] = [];
   for (const rec of out.split("\x1e")) {
     if (!rec.trim()) continue;
@@ -209,11 +209,11 @@ export function parseLog(out: string): Commit[] {
 }
 
 /** 这些过滤会让 git 跳过中间的提交，父子关系断开，画出来的图就是错的。 */
-export function graphAllowed(q: LogQuery): boolean {
+function graphAllowed(q: LogQuery): boolean {
   return !q.author && !q.search && !q.since && !(q.path && q.follow);
 }
 
-export function buildLogArgs(q: LogQuery, headHash: string | null, skip: number, count: number): string[] {
+function buildLogArgs(q: LogQuery, headHash: string | null, skip: number, count: number): string[] {
   const args = ["log", "--date-order", LOG_FORMAT, `--skip=${skip}`, `--max-count=${count}`];
   const graph = graphAllowed(q);
   if (q.author || q.search) args.push("--regexp-ignore-case", "--fixed-strings");
@@ -448,21 +448,8 @@ export async function getStatus(root: string): Promise<WorkingChange[]> {
 const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
 
 /** 某个改动涉及的路径：重命名要同时带上新旧两个路径，否则提交后旧文件还在 */
-export function changePaths(c: WorkingChange): string[] {
+function changePaths(c: WorkingChange): string[] {
   return c.oldPath ? [c.path, c.oldPath] : [c.path];
-}
-
-/** 最近几次提交的完整信息（新的在前），给提交框的「历史」菜单用 */
-export async function recentMessages(root: string, n = 12): Promise<string[]> {
-  try {
-    const out = await git(root, ["log", `-${n}`, "--format=%B%x1e", "HEAD", "--"]);
-    return out
-      .split("\x1e")
-      .map((m) => m.replace(/\s+$/, "").replace(/^\s+/, ""))
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
 }
 
 export async function lastCommitMessage(root: string): Promise<string> {

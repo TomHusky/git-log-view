@@ -19,6 +19,13 @@ export function revUri(root: string, rel: string, ref: string): vscode.Uri {
   return vscode.Uri.file(path.join(root, rel)).with({ scheme: REV_SCHEME, query: JSON.stringify(q) });
 }
 
+/** Git Log 打开的历史差异现在还有没有开着的标签：两边都是 gitlog-rev（左边「提交」视图的差异右边是工作区文件，不算） */
+export function historyDiffOpen(): boolean {
+  return vscode.window.tabGroups.all.some((g) =>
+    g.tabs.some((t) => t.input instanceof vscode.TabInputTextDiff && t.input.original.scheme === REV_SCHEME && t.input.modified.scheme === REV_SCHEME),
+  );
+}
+
 export class RevisionFs implements vscode.FileSystemProvider {
   private readonly emitter = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   readonly onDidChangeFile = this.emitter.event;

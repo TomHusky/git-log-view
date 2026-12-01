@@ -12,6 +12,7 @@ interface CommitReport {
   rows: string[];
   selected: string[];
   group: string;
+  diffOpen: boolean;
   message: string;
   amend: boolean;
   info: string | null;
@@ -25,6 +26,7 @@ interface CommitReport {
 }
 
 interface Report {
+  diffOpen: boolean;
   menu: { open: boolean; items: string[]; groups: string[]; selected: string | null; active: string | null };
   branches: { visible: boolean; rows: string[]; selected: string | null; current: string | null };
   layout: {
@@ -357,6 +359,20 @@ export async function run(): Promise<void> {
     assert.ok(!r.details!.domFileRows.some((t) => / [AMDR]$/.test(t)), `不应再有状态字母：${r.details!.domFileRows.join(" | ")}`);
     await act("openFile", "renamed.txt");
     const { tab, input } = await activeDiff("renamed.txt");
+    // 差异开着时，单击右边别的文件直接切换差异；关掉标签后恢复成只选中
+    await until((x) => x.diffOpen, "历史差异开着");
+    await act("clickFile", "dir/b.txt");
+    const sw = await activeDiff("b.txt");
+    assert.equal(await text(sw.input.original), "b1\n", "单击应直接切到 dir/b.txt 的历史差异");
+    await act("clickFile", "renamed.txt");
+    await activeDiff("renamed.txt");
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    await until((x) => !x.diffOpen, "历史差异关掉");
+    await act("clickFile", "dir/b.txt");
+    await sleep(600);
+    assert.equal(vscode.window.tabGroups.all.flatMap((g) => g.tabs).length, 0, "差异没开时单击只选中，不打开标签");
+    await act("openFile", "renamed.txt");
+    await activeDiff("renamed.txt");
     assert.equal(input.original.scheme, "gitlog-rev");
     assert.equal(input.modified.scheme, "gitlog-rev");
     assert.equal(tab.label, `renamed.txt (${hashOf("init: 初始化项目").slice(0, 8)} ↔ ${hashOf("refactor: rename a").slice(0, 8)})`);
@@ -544,6 +560,25 @@ export async function run(): Promise<void> {
     // 点选
     r = await cv("click", { path: "renamed.txt" });
     assert.deepEqual(r.selected, ["[x] renamed.txt"]);
+    // 差异没开时单击只选中；双击打开一个文件的差异后，单击别的文件直接切换差异；差异关掉后又恢复
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    r = await cv("click", { path: "dir/sub/c.txt" });
+    assert.equal(r.diffOpen, false);
+    await sleep(600);
+    assert.equal(vscode.window.tabGroups.all.flatMap((g) => g.tabs).length, 0, "差异没开时单击不应打开任何标签");
+    await cv("open", "renamed.txt");
+    await activeDiff("renamed.txt");
+    r = await cvUntil((x) => x.diffOpen, "差异开着");
+    await cv("click", { path: "dir/sub/c.txt" });
+    const d2 = await activeDiff("c.txt");
+    assert.equal(await text(d2.input.modified), "c3\n", "单击应直接切到 c.txt 的差异（右边是工作区里的内容）");
+    await cv("click", { path: "renamed.txt", mode: "toggle" });
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label.includes("c.txt"), true, "Cmd 多选不应切换差异");
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    r = await cvUntil((x) => !x.diffOpen, "差异关掉后恢复成只选中");
+    await cv("click", { path: "renamed.txt" });
+    await sleep(600);
+    assert.equal(vscode.window.tabGroups.all.flatMap((g) => g.tabs).length, 0);
     // 取消勾选 c.txt → 分组变成部分选中；勾上未跟踪的整个分组
     r = await cv("toggle", "dir/sub/c.txt");
     assert.ok(r.rows.includes("[ ] c.txt dir/sub") && r.rows.includes("[-] 更改 2 个文件"), r.rows.join(" | "));
@@ -563,6 +598,19 @@ export async function run(): Promise<void> {
     assert.ok(!r.rows.some((x) => x.includes("renamed.txt")), "折叠后不应显示分组里的文件");
     r = await cv("collapse", "更改");
     assert.ok(r.rows.some((x) => x.includes("renamed.txt")));
+    // 信息框上方的按钮：直接打开底部的 Git Log 面板
+    await vscode.commands.executeCommand("workbench.action.closePanel");
+    const t1 = Date.now();
+    while (api.provider.viewStatus().visible) {
+      if (Date.now() - t1 > 10000) throw new Error("面板没关上");
+      await sleep(100);
+    }
+    await cv("openLog");
+    const t2 = Date.now();
+    while (!api.provider.viewStatus().visible) {
+      if (Date.now() - t2 > 10000) throw new Error("点按钮后 Git Log 面板没有打开");
+      await sleep(100);
+    }
     // 写信息、点提交按钮
     r = await cv("setMessage", "feat: e2e 提交");
     assert.equal(r.commitDisabled, false);

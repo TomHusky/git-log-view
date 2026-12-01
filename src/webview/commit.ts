@@ -5,6 +5,7 @@
 // 草稿、分组方式、折叠状态、分隔条位置都存在 webview 状态里，重启 VS Code 后还在。
 
 import type { ChangeRow, CommitSnapshot, CommitToHost, CommitToWebview, FileRef, RepoSnapshot } from "../shared/protocol";
+import { el, icon, svgIcon, type IconName } from "./dom";
 import { fileIconEl, folderIconEl } from "./fileIcons";
 import { PopupMenu, type MenuItem } from "./menu";
 
@@ -17,7 +18,6 @@ declare function acquireVsCodeApi(): {
 const vsc = acquireVsCodeApi();
 const send = (m: CommitToHost): void => vsc.postMessage(m);
 const isMac = navigator.platform.toLowerCase().includes("mac");
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 interface Persist {
   message: string;
@@ -37,54 +37,17 @@ let snap: CommitSnapshot = { repos: [], busy: false };
 /** 选中的行（和勾选是两回事：选中用来右键 / 回滚 / 看差异，勾选决定提交什么） */
 const selected = new Set<string>();
 let anchorKey = "";
+/** 左边某个文件的差异开着：这时单击（或方向键切换到）别的文件就直接切换差异，不用再双击 */
+let diffOpen = false;
 
 // ================================================================ 小工具
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-type IconName = "chevron" | "folder" | "file" | "refresh" | "rollback" | "tree" | "list" | "expand" | "collapse" | "clock" | "repo";
-
-function icon(name: IconName, cls = ""): SVGSVGElement {
-  const s = document.createElementNS(SVG_NS, "svg");
-  s.setAttribute("viewBox", "0 0 16 16");
-  s.setAttribute("class", `icon ${cls}`.trim());
-  const paths: Record<IconName, string[]> = {
-    chevron: ["M6 4l4 4-4 4"],
-    folder: ["M1.5 3.5h4.2l1.5 1.5h7.3v7.5h-13z"],
-    file: ["M3.5 1.5h5.5l3.5 3.5v9.5h-9z", "M9 1.5V5h3.5"],
-    refresh: ["M13 8a5 5 0 1 1-1.6-3.7", "M13 2.5v3h-3"],
-    rollback: ["M3.5 6.5h5.8a3.2 3.2 0 0 1 0 6.4H6", "M6 3.8L3.3 6.5 6 9.2"],
-    tree: ["M2.5 3.5h11", "M5.5 8h8", "M5.5 12.5h8", "M3 3.5v9", "M3 8h2.5", "M3 12.5h2.5"],
-    list: ["M2.5 3.5h11", "M2.5 8h11", "M2.5 12.5h11"],
-    expand: ["M4.5 6.2L8 3l3.5 3.2", "M4.5 9.8L8 13l3.5-3.2"],
-    collapse: ["M4.5 3.2L8 6.4l3.5-3.2", "M4.5 12.8L8 9.6l3.5 3.2"],
-    clock: ["M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z", "M8 5v3.3l2.1 1.4"],
-    repo: ["M3.5 2h8.5a1 1 0 0 1 1 1v8.5H4.5a1 1 0 0 0-1 1z", "M3.5 12.5a1 1 0 0 0 1 1H13"],
-  };
-  for (const d of paths[name]) {
-    const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", d);
-    s.appendChild(p);
-  }
-  return s;
-}
 
 /** 勾选框：0 未选 / 1 全选 / 2 部分选 */
 function checkbox(state: 0 | 1 | 2): HTMLElement {
   const c = el("span", `cb${state === 1 ? " on" : state === 2 ? " mixed" : ""}`);
   c.dataset.cb = "1";
   if (state) {
-    const s = document.createElementNS(SVG_NS, "svg");
-    s.setAttribute("viewBox", "0 0 14 14");
-    const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", state === 1 ? "M3 7.3l2.6 2.6L11 4.4" : "M3.5 7h7");
-    s.appendChild(p);
-    c.appendChild(s);
+    c.appendChild(svgIcon([state === 1 ? "M3 7.3l2.6 2.6L11 4.4" : "M3.5 7h7"], "", "0 0 14 14"));
   }
   return c;
 }
@@ -132,8 +95,8 @@ amendLabel.append(amendChk, el("span", "amend-text", "修订上次提交"));
 amendLabel.title = "把勾选的改动和新的提交信息合并到上一个提交里（git commit --amend）";
 const historyBtn = el("button", "tool history");
 historyBtn.type = "button";
-historyBtn.title = "最近的提交信息";
-historyBtn.appendChild(icon("clock"));
+historyBtn.title = "打开 Git Log（提交记录）";
+historyBtn.appendChild(icon("log"));
 amendRow.append(amendLabel, historyBtn);
 
 const msg = el("textarea", "message");
@@ -403,7 +366,6 @@ function refreshState(): void {
   commitBtn.textContent = amendChk.checked ? "修订提交" : "提交";
   pushBtn.textContent = amendChk.checked ? "修订并推送…" : "提交并推送…";
   msg.disabled = snap.busy;
-  historyBtn.disabled = !hasRepo;
 }
 
 // ================================================================ 交互
@@ -472,6 +434,12 @@ function rollback(): void {
   send({ type: "rollback", items });
 }
 
+/** 单击文件：选中；差异已经开着时（且是普通单击，不是多选）顺便把差异切到这个文件 */
+function clickFile(n: RowNode, mode: "single" | "range" | "toggle"): void {
+  selectKey(n.key, mode);
+  if (diffOpen && mode === "single" && n.row) send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
+}
+
 changesEl.addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
   const row = t.closest<HTMLElement>(".row");
@@ -483,7 +451,7 @@ changesEl.addEventListener("click", (e) => {
     return;
   }
   if (n.kind === "file") {
-    selectKey(n.key, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single");
+    clickFile(n, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single");
   } else if (n.collapsed !== undefined) {
     toggleCollapsed(n.key);
   }
@@ -541,7 +509,7 @@ changesEl.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const next = Math.min(files.length - 1, Math.max(0, (cur < 0 ? (e.key === "ArrowDown" ? -1 : files.length) : cur) + (e.key === "ArrowDown" ? 1 : -1)));
-    selectKey(files[next].key, e.shiftKey ? "range" : "single");
+    clickFile(files[next], e.shiftKey ? "range" : "single");
     changesEl.querySelector(`.row.file.selected[data-key="${CSS.escape(files[next].key)}"]`)?.scrollIntoView({ block: "nearest" });
     if (e.shiftKey) anchorKey = anchorKey || files[next].key;
   } else if (e.key === "Enter" && selected.size) {
@@ -609,7 +577,7 @@ amendChk.addEventListener("change", () => {
 });
 commitBtn.addEventListener("click", () => commit(false));
 pushBtn.addEventListener("click", () => commit(true));
-historyBtn.addEventListener("click", () => send({ type: "history" }));
+historyBtn.addEventListener("click", () => send({ type: "openLog" }));
 
 function setMessage(text: string): void {
   msg.value = text;
@@ -647,19 +615,11 @@ window.addEventListener("message", (ev: MessageEvent<CommitToWebview>) => {
     case "focus":
       msg.focus();
       break;
-    case "history": {
-      if (!m.messages.length) break;
-      const items: MenuItem[] = m.messages.map((t, i) => ({ value: String(i), label: t.split("\n")[0], title: t }));
-      new PopupMenu({
-        anchor: historyBtn,
-        items,
-        minWidth: 280,
-        onPick: (v) => setMessage(m.messages[Number(v)]),
-      }).open();
+    case "diffOpen":
+      diffOpen = m.open;
       break;
-    }
     case "test":
-      void runTest(m.action, m.arg);
+      if (__TEST__) void runTest(m.action, m.arg);
       break;
   }
 });
@@ -679,6 +639,7 @@ function report(): unknown {
     rows: [...changesEl.querySelectorAll<HTMLElement>(".row")].map(text),
     selected: [...changesEl.querySelectorAll<HTMLElement>(".row.selected")].map(text),
     group: persist.group,
+    diffOpen,
     message: msg.value,
     amend: amendChk.checked,
     info: info.textContent,
@@ -707,7 +668,7 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "click": {
       const a = arg as { path: string; mode?: "single" | "range" | "toggle" };
       const n = nodes.find((x) => x.row?.path === a.path);
-      if (n) selectKey(n.key, a.mode ?? "single");
+      if (n) clickFile(n, a.mode ?? "single");
       break;
     }
     case "collapse": {
@@ -727,6 +688,18 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "amend":
       amendChk.checked = arg as boolean;
       amendChk.dispatchEvent(new Event("change", { bubbles: true }));
+      break;
+    case "open": {
+      // 双击：打开某个文件的差异
+      const n = nodes.find((x) => x.row?.path === arg);
+      if (n) {
+        selectKey(n.key, "single");
+        send({ type: "openDiff", item: { root: n.root!, path: n.row!.path } });
+      }
+      break;
+    }
+    case "openLog":
+      historyBtn.click();
       break;
     case "clickCommit":
       commitBtn.click();

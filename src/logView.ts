@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { getCommitDetails, getHead, getLogPage, getMultiDetails, getRefs, getUserName } from "./git";
 import { RepoManager } from "./repos";
-import { revUri } from "./revisionFs";
+import { historyDiffOpen, revUri } from "./revisionFs";
 import { BRANCH_HEAD, type LogQuery, type RepoState, type ToHost, type ToWebview } from "./shared/protocol";
 
 const PAGE_SIZE = 400;
@@ -34,7 +34,18 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
       repos.onDidChangeState((root) => {
         if (root === this.root) void this.pushState("changed");
       }),
+      // 差异标签开了 / 关了：告诉界面，开着时单击别的文件就直接切换差异
+      vscode.window.tabGroups.onDidChangeTabs(() => this.updateDiffOpen()),
     );
+  }
+
+  private lastDiffOpen: boolean | undefined;
+
+  private updateDiffOpen(force = false): void {
+    const open = historyDiffOpen();
+    if (!force && open === this.lastDiffOpen) return;
+    this.lastDiffOpen = open;
+    this.post({ type: "diffOpen", open });
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
@@ -184,6 +195,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         await this.repos.ready();
         this.root = this.pickDefaultRoot();
         this.webviewReady = true;
+        this.updateDiffOpen(true);
         const queued = this.pending;
         this.pending = [];
         await this.pushState("init");
@@ -239,6 +251,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         const name = path.posix.basename(change.path);
         const title = `${name} (${parent ? parent.slice(0, 8) : "空"} ↔ ${hash.slice(0, 8)})`;
         await vscode.commands.executeCommand("vscode.diff", left, right, title, { preview: true });
+        this.updateDiffOpen();
         break;
       }
       case "openWorkingFile": {

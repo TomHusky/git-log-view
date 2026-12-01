@@ -5,8 +5,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { openWorkingDiff, type ChangesModel } from "./changes";
-import { commitChanges, GitError, lastCommitMessage, pushBranch, pushTarget, recentMessages, rollbackChanges } from "./git";
+import { openWorkingDiff, workingDiffOpen, type ChangesModel } from "./changes";
+import { commitChanges, GitError, lastCommitMessage, pushBranch, pushTarget, rollbackChanges } from "./git";
 import type { RepoManager } from "./repos";
 import type { CommitSnapshot, CommitToHost, CommitToWebview, FileRef, WorkingChange } from "./shared/protocol";
 
@@ -28,7 +28,11 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     /** Git Log 里当前显示的仓库 */
     private readonly currentRoot: () => string | null,
   ) {
-    this.disposables.push(model.onDidChange(() => this.pushSnapshot()));
+    this.disposables.push(
+      model.onDidChange(() => this.pushSnapshot()),
+      // 差异标签开了 / 关了：告诉界面，开着时单击别的文件就直接切换差异
+      vscode.window.tabGroups.onDidChangeTabs(() => this.updateDiffOpen()),
+    );
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
@@ -85,6 +89,15 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     };
   }
 
+  private lastDiffOpen: boolean | undefined;
+
+  private updateDiffOpen(force = false): void {
+    const open = workingDiffOpen();
+    if (!force && open === this.lastDiffOpen) return;
+    this.lastDiffOpen = open;
+    this.post({ type: "diffOpen", open });
+  }
+
   private pushSnapshot(): void {
     if (this.view) {
       const { total } = this.model.counts();
@@ -102,6 +115,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         const queued = this.pending;
         this.pending = [];
         this.pushSnapshot();
+        this.updateDiffOpen(true);
         for (const q of queued) if (q.type !== "snapshot") this.post(q);
         break;
       }
@@ -120,6 +134,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       case "openDiff": {
         const c = this.find(m.item);
         if (c) await openWorkingDiff(m.item.root, c);
+        this.updateDiffOpen();
         break;
       }
       case "openFile": {
@@ -144,11 +159,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         if (root) this.post({ type: "setMessage", message: await lastCommitMessage(root) });
         break;
       }
-      case "history": {
-        const root = this.amendRoot() ?? this.repos.list()[0]?.root;
-        this.post({ type: "history", messages: root ? await recentMessages(root) : [] });
+      case "openLog":
+        await vscode.commands.executeCommand("gitLogView.open");
         break;
-      }
       case "commit":
         await this.commit(m.message, m.amend, m.push);
         break;

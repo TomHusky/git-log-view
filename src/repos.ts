@@ -27,7 +27,7 @@ interface GitExtension {
   getAPI(version: 1): GitAPI;
 }
 
-export function normalizePath(p: string): string {
+function normalizePath(p: string): string {
   try {
     return fs.realpathSync.native(p);
   } catch {

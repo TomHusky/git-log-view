@@ -69,7 +69,3 @@ function resolveUri(arg: unknown): vscode.Uri | undefined {
   const maybe = (arg as { resourceUri?: unknown } | undefined)?.resourceUri;
   return maybe instanceof vscode.Uri ? maybe : undefined;
 }
-
-export function deactivate(): void {
-  // 资源都挂在 context.subscriptions 上
-}

@@ -859,23 +859,15 @@ body.vscode-light .fi svg {
   padding-left: 8px;
 }
 
-.status {
-  flex: none;
-  width: 12px;
-  text-align: center;
-  font-weight: 600;
-  font-size: 0.85em;
-}
 
 /* 和 IDEA 一样：修改蓝色、新增绿色、删除灰色（加删除线）、重命名蓝色 */
-.s-M .status, .s-M .fname,
-.s-R .status, .s-R .fname,
-.s-T .status, .s-T .fname { color: var(--c-modified); }
-.s-A .status, .s-A .fname,
-.s-C .status, .s-C .fname { color: var(--c-added); }
-.s-D .status, .s-D .fname { color: var(--c-deleted); }
+.s-M .fname,
+.s-R .fname,
+.s-T .fname { color: var(--c-modified); }
+.s-A .fname,
+.s-C .fname { color: var(--c-added); }
+.s-D .fname { color: var(--c-deleted); }
 
-.files:focus .file-row.selected .status,
 .files:focus .file-row.selected .fname {
   color: inherit;
 }

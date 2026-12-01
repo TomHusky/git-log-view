@@ -119,6 +119,8 @@ export type ToWebview =
   | { type: "details"; reqId: number; details?: CommitDetails; error?: string }
   | { type: "multi"; reqId: number; files?: RangeChange[]; error?: string }
   | { type: "setFilter"; query: Partial<LogQuery> }
+  /** 从这里打开的历史差异是否还开着：开着时单击别的文件直接切换差异 */
+  | { type: "diffOpen"; open: boolean }
   | { type: "test"; action: string; arg?: unknown };
 
 // ---------------------------------------------------------------- 未提交的改动（左侧「提交」视图）
@@ -168,7 +170,8 @@ export type CommitToHost =
   | { type: "rollback"; items: FileRef[] }
   | { type: "commit"; message: string; amend: boolean; push: boolean }
   | { type: "amendToggled"; on: boolean; message: string }
-  | { type: "history" }
+  /** 打开底部的 Git Log 面板 */
+  | { type: "openLog" }
   | { type: "testReport"; report: unknown };
 
 /** 扩展 -> 「提交」视图 webview */
@@ -177,5 +180,6 @@ export type CommitToWebview =
   | { type: "setMessage"; message: string }
   | { type: "committed" }
   | { type: "focus" }
-  | { type: "history"; messages: string[] }
+  /** 左边某个文件的差异是否开着：开着时单击别的文件直接切换差异 */
+  | { type: "diffOpen"; open: boolean }
   | { type: "test"; action: string; arg?: unknown };

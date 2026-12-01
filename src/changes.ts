@@ -6,7 +6,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { getHead, getStatus } from "./git";
 import { RepoManager } from "./repos";
-import { revUri } from "./revisionFs";
+import { REV_SCHEME, revUri } from "./revisionFs";
 import type { WorkingChange } from "./shared/protocol";
 
 interface RepoChanges {
@@ -18,7 +18,7 @@ interface RepoChanges {
 }
 
 /** 未跟踪 / 冲突默认不勾，其余默认勾 */
-export const isDefaultChecked = (c: WorkingChange): boolean => c.status !== "?" && c.status !== "U";
+const isDefaultChecked = (c: WorkingChange): boolean => c.status !== "?" && c.status !== "U";
 const key = (root: string, p: string): string => `${root}\0${p}`;
 
 export class ChangesModel implements vscode.Disposable {
@@ -186,6 +186,16 @@ export class ChangesModel implements vscode.Disposable {
 }
 
 // ---------------------------------------------------------------- 操作
+
+/** openWorkingDiff 打开的差异标签的标题后缀，用来认出它们（Git Log 里的历史差异标题不是这个格式） */
+const WORKING_DIFF_TITLE = /\((HEAD ↔ 工作区|新文件|已删除)\)$/;
+
+/** 左边「提交」视图打开的差异现在还有没有开着的标签 */
+export function workingDiffOpen(): boolean {
+  return vscode.window.tabGroups.all.some((g) =>
+    g.tabs.some((t) => t.input instanceof vscode.TabInputTextDiff && t.input.original.scheme === REV_SCHEME && WORKING_DIFF_TITLE.test(t.label)),
+  );
+}
 
 /** 和 HEAD 比较的 diff：左边 HEAD 版本，右边工作区文件（可以直接编辑）。 */
 export async function openWorkingDiff(root: string, change: WorkingChange): Promise<void> {

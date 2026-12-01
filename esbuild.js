@@ -43,6 +43,8 @@ const webviewConfig = {
   outdir: "dist",
   sourcemap: !production,
   minify: production,
+  // 生产构建里 __TEST__ 为 false，webview 里的测试钩子会被当作死代码整段去掉
+  define: { __TEST__: production ? "false" : "true" },
   plugins: [logPlugin],
 };
 
