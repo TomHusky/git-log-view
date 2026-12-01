@@ -33,7 +33,6 @@ router routes store stores redux layout layouts templates template web client se
 // 按 IDEA 里同类文件图标的颜色重新上色（颜色是从 IDEA 深色主题的截图里取样的）：
 // Java 橙褐、TS / React / Markdown 蓝、JSON 紫、Python 和纯文本灰。没列的保持 Material 原色。
 const RECOLOR = {
-  java: "#c77e55",
   typescript: "#548cf4",
   react_ts: "#548af7",
   react: "#548af7",
@@ -44,8 +43,11 @@ const RECOLOR = {
   document: "#c4c5ca",
 };
 
-// 自己画的图标：Material 的 TS 图标把 "ts" 镂空在方块右下角，不居中；IDEA 是居中的 "TS"，这里照 IDEA 画
+// 自己画的图标（照 IDEA 画）。TS：Material 的 TS 图标把 "ts" 镂空在方块右下角，不居中；IDEA 是居中的 "TS"，这里照 IDEA 画
 const CUSTOM = {
+  // IDEA 的 Java 文件图标是细线描边的咖啡杯（杯身 + 右侧把手 + 托盘线）；Material 的是实心杯子，显得笨重
+  java:
+    '<svg viewBox="0 0 16 16"><g fill="none" stroke="#c77e55" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.6h7.6v4.1a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z"/><path d="M10.6 5.9h1.1a1.55 1.55 0 0 1 0 3.1h-1.1"/><path d="M2.4 13.6h9.4"/></g></svg>',
   typescript:
     '<svg viewBox="0 0 32 32"><rect width="28" height="28" x="2" y="2" fill="#548cf4" rx="3.5"/><g fill="none" stroke="#d9e4fb" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10.8h8.4M11.2 10.8V22"/><path d="M25 12.4c-.9-1.7-5.3-1.8-5.3 1.1 0 3 5.8 1.7 5.8 4.8 0 3.1-4.8 3.1-5.9 1.3"/></g></svg>',
 };
