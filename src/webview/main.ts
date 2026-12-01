@@ -5,6 +5,7 @@
 // 列表是虚拟滚动的（只渲染可见行），滚到底自动加载下一页。
 
 import { GraphBuilder, type GraphRow } from "../shared/graph";
+import { fileIconEl, folderIconEl } from "./fileIcons";
 import { clickMenuItem, Dropdown, menuState, PopupMenu, type MenuItem } from "./menu";
 import {
   BRANCH_ALL,
@@ -1230,7 +1231,7 @@ function renderFileTree(files: FileChange[]): void {
       row.style.paddingLeft = `${4 + depth * 16}px`;
       row.dataset.dir = dir.path;
       row.setAttribute("aria-expanded", String(!collapsed));
-      row.append(twisty(!collapsed), icon("folder", "folder-icon"), el("span", "dirname", name));
+      row.append(twisty(!collapsed), folderIconEl(name.split("/").pop() ?? name, !collapsed), el("span", "dirname", name));
       row.appendChild(el("span", "count", `${countFiles(dir)} 个文件`));
       filesEl.appendChild(row);
       if (!collapsed) walk(dir, depth + 1);
@@ -1241,7 +1242,7 @@ function renderFileTree(files: FileChange[]): void {
       row.style.paddingLeft = `${4 + depth * 16}px`;
       row.dataset.path = f.path;
       row.title = `${STATUS_TEXT[f.status] ?? f.status}：${f.oldPath ? `${f.oldPath} → ` : ""}${f.path}\n双击查看差异`;
-      row.append(twisty(null), icon("file", "file-icon"), el("span", "fname", fileName(f.path)));
+      row.append(twisty(null), fileIconEl(fileName(f.path)), el("span", "fname", fileName(f.path)));
       if (f.oldPath) row.appendChild(el("span", "dim", `← ${f.oldPath}`));
       const trail = el("span", "trail");
       if (f.status !== "D") {

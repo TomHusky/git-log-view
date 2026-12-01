@@ -1,0 +1,124 @@
+/* 弹出菜单：Git Log 面板和「提交」视图共用 */
+
+/* ------------------------------------------------------------ 弹出菜单（下拉、作者联想） */
+
+.menu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  background: var(--vscode-menu-background, var(--vscode-dropdown-background, var(--vscode-editorWidget-background)));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, var(--border)));
+  border-radius: 6px;
+  box-shadow: 0 6px 20px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+  outline: none;
+}
+
+.menu-search {
+  flex: none;
+  width: 100%;
+  margin: 0 0 4px;
+  height: 26px;
+}
+
+.menu-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.menu-group {
+  padding: 8px 8px 3px;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.menu-group:first-child {
+  padding-top: 4px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px 0 2px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.menu-item.active {
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground, inherit));
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+}
+
+.menu-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.menu-check-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-item.selected .menu-label {
+  font-weight: 600;
+}
+
+.menu-hint {
+  flex: none;
+  max-width: 45%;
+  padding-left: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.menu-item.active .menu-hint {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.menu-empty {
+  padding: 8px 10px;
+  color: var(--muted);
+}
+
+.menu-search {
+  padding: 0 8px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 4px;
+  font: inherit;
+  outline: none;
+}
+
+.menu-search:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+.menu-search::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}

@@ -133,25 +133,49 @@ export interface WorkingChange {
   status: WorkingStatus;
 }
 
-/** 提交信息 webview -> 扩展 */
-export type CommitToHost =
-  | { type: "ready" }
-  | { type: "commit"; message: string; amend: boolean; push: boolean }
-  | { type: "amendToggled"; on: boolean; message: string };
-
-export interface CommitViewState {
-  /** 勾选了几个文件 / 一共几个改动 */
-  checked: number;
-  total: number;
-  /** 正在提交 / 推送 */
-  busy: boolean;
-  /** 没有仓库时为空 */
-  hasRepo: boolean;
+export interface ChangeRow extends WorkingChange {
+  checked: boolean;
 }
 
-/** 扩展 -> 提交信息 webview */
+export interface RepoSnapshot {
+  root: string;
+  label: string;
+  branch: string | null;
+  error?: string;
+  changes: ChangeRow[];
+}
+
+export interface CommitSnapshot {
+  repos: RepoSnapshot[];
+  /** 正在提交 / 推送 */
+  busy: boolean;
+}
+
+/** 某个仓库里的某个文件 */
+export interface FileRef {
+  root: string;
+  path: string;
+}
+
+/** 「提交」视图 webview -> 扩展 */
+export type CommitToHost =
+  | { type: "ready" }
+  | { type: "refresh" }
+  | { type: "setChecked"; items: FileRef[]; on: boolean }
+  | { type: "openDiff"; item: FileRef }
+  | { type: "openFile"; item: FileRef }
+  | { type: "fileHistory"; item: FileRef }
+  | { type: "rollback"; items: FileRef[] }
+  | { type: "commit"; message: string; amend: boolean; push: boolean }
+  | { type: "amendToggled"; on: boolean; message: string }
+  | { type: "history" }
+  | { type: "testReport"; report: unknown };
+
+/** 扩展 -> 「提交」视图 webview */
 export type CommitToWebview =
-  | { type: "state"; state: CommitViewState }
+  | { type: "snapshot"; snapshot: CommitSnapshot }
   | { type: "setMessage"; message: string }
   | { type: "committed" }
-  | { type: "focus" };
+  | { type: "focus" }
+  | { type: "history"; messages: string[] }
+  | { type: "test"; action: string; arg?: unknown };

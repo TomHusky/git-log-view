@@ -8,6 +8,22 @@ import type { GitLogViewApi } from "../src/extension";
 import { BRANCH_ALL, BRANCH_HEAD } from "../src/shared/protocol";
 import { addCommit, type Fixture } from "./fixture";
 
+interface CommitReport {
+  rows: string[];
+  selected: string[];
+  group: string;
+  message: string;
+  amend: boolean;
+  info: string | null;
+  commitDisabled: boolean;
+  pushDisabled: boolean;
+  commitLabel: string | null;
+  busy: boolean;
+  firstFileColor: string;
+  foreground: string;
+  fileIcons: string[];
+}
+
 interface Report {
   menu: { open: boolean; items: string[]; groups: string[]; selected: string | null; active: string | null };
   branches: { visible: boolean; rows: string[]; selected: string | null; current: string | null };
@@ -112,7 +128,7 @@ export async function run(): Promise<void> {
       console.log(`  ✓ ${name}`);
     } catch (e) {
       failed.push(`${name}\n      ${(e as Error).message.split("\n").join("\n      ")}`);
-      console.log(`  ✗ ${name}\n      ${(e as Error).message}`);
+      console.log(`  ✗ ${name}\n      ${(e as Error).message}\n${(e as Error).stack}`);
     }
   };
 
@@ -499,57 +515,78 @@ export async function run(): Promise<void> {
     assert.deepEqual(r.domRows[1].refs, [], "main 标签应移到新提交上");
   });
 
-  await step("左侧提交视图：列出未提交的改动，默认勾选已跟踪的，只提交勾选的文件；修订上次提交只改信息", async () => {
-    await vscode.commands.executeCommand("gitLogView.changes.focus");
+  await step("左侧提交视图：改动列表、勾选、按目录分组、折叠；只提交勾选的文件；修订上次提交只改信息", async () => {
+    await vscode.commands.executeCommand("gitLogView.commit.focus");
+    const cv = (action: string, arg?: unknown): Promise<CommitReport> => api.commitView.testCommand(action, arg, 20000) as Promise<CommitReport>;
+    const cvUntil = async (pred: (r: CommitReport) => boolean, what: string, timeout = 20000): Promise<CommitReport> => {
+      const t0 = Date.now();
+      let r = await cv("report");
+      while (!pred(r)) {
+        if (Date.now() - t0 > timeout) throw new Error(`等待超时：${what}\n最后状态：${JSON.stringify(r)}`);
+        await sleep(200);
+        r = await cv("report");
+      }
+      return r;
+    };
     fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "e2e 改动\n");
     fs.writeFileSync(path.join(fx.root, "dir/sub/c.txt"), "c3\n");
     fs.writeFileSync(path.join(fx.root, "e2e 新文件.txt"), "new\n");
-    const t0 = Date.now();
-    while (api.changes.counts().total !== 3) {
-      if (Date.now() - t0 > 15000) throw new Error(`改动列表没刷新：${JSON.stringify(api.changes.list())}`);
-      await sleep(150);
-    }
-    assert.deepEqual(api.changes.counts(), { checked: 2, total: 3 }, "未跟踪的文件默认不勾");
-    // 两个仓库：顶层是仓库节点（没有改动的 bulk 不显示），下面是「更改」「未跟踪的文件」
-    const tree = api.changesTree;
-    const top = tree.getChildren();
-    assert.equal(top.length, 1);
-    const groups = tree.getChildren(top[0]);
-    assert.deepEqual(groups.map((g) => (tree.getTreeItem(g).label as string)), ["更改", "未跟踪的文件"]);
-    const files = tree.getChildren(groups[0]);
-    assert.deepEqual(
-      files.map((f) => [tree.getTreeItem(f).label, tree.getTreeItem(f).description, tree.getTreeItem(f).checkboxState]),
-      [
-        ["c.txt", "dir/sub", vscode.TreeItemCheckboxState.Checked],
-        ["renamed.txt", "", vscode.TreeItemCheckboxState.Checked],
-      ],
-    );
-    // 取消勾选 c.txt，勾上新文件
-    const repoChanges = api.changes.list().find((x) => x.root === fx.root)!.changes;
-    api.changes.setChecked(fx.root, repoChanges.filter((c) => c.path === "dir/sub/c.txt"), false);
-    api.changes.setChecked(fx.root, repoChanges.filter((c) => c.status === "?"), true);
+    let r = await cvUntil((x) => x.rows.length >= 6, "改动列表出现");
+    // 多个仓库时有仓库行（没有改动的仓库不显示）；已跟踪的默认勾选，未跟踪的不勾
+    assert.deepEqual(r.rows, ["[-] alpha main", "[x] 更改 2 个文件", "[x] c.txt dir/sub", "[x] renamed.txt", "[ ] 未跟踪的文件 1 个文件", "[ ] e2e 新文件.txt"]);
     assert.deepEqual(api.changes.counts(), { checked: 2, total: 3 });
+    assert.equal(r.info, "已勾选 2 / 3 个文件");
+    assert.notEqual(r.firstFileColor, r.foreground, "修改过的文件名应是蓝色，不是普通文字色");
+    assert.equal(r.commitDisabled, true, "还没写提交信息，提交按钮应不可点");
+    // 点选
+    r = await cv("click", { path: "renamed.txt" });
+    assert.deepEqual(r.selected, ["[x] renamed.txt"]);
+    // 取消勾选 c.txt → 分组变成部分选中；勾上未跟踪的整个分组
+    r = await cv("toggle", "dir/sub/c.txt");
+    assert.ok(r.rows.includes("[ ] c.txt dir/sub") && r.rows.includes("[-] 更改 2 个文件"), r.rows.join(" | "));
+    r = await cv("toggle", "未跟踪的文件");
+    assert.ok(r.rows.includes("[x] 未跟踪的文件 1 个文件") && r.rows.includes("[x] e2e 新文件.txt"), r.rows.join(" | "));
+    const t0 = Date.now();
+    while (api.changes.counts().checked !== 2) {
+      if (Date.now() - t0 > 10000) throw new Error(`宿主没收到勾选变化：${JSON.stringify(api.changes.counts())}`);
+      await sleep(100);
+    }
+    // 按目录分组
+    r = await cv("group", "tree");
+    assert.deepEqual(r.rows.slice(2, 5), ["[ ] dir/sub 1 个文件", "[ ] c.txt", "[x] renamed.txt"], r.rows.join(" | "));
+    r = await cv("group", "flat");
+    // 折叠 / 展开分组
+    r = await cv("collapse", "更改");
+    assert.ok(!r.rows.some((x) => x.includes("renamed.txt")), "折叠后不应显示分组里的文件");
+    r = await cv("collapse", "更改");
+    assert.ok(r.rows.some((x) => x.includes("renamed.txt")));
+    // 写信息、点提交按钮
+    r = await cv("setMessage", "feat: e2e 提交");
+    assert.equal(r.commitDisabled, false);
     if (process.env.GLV_SHOT_DIR) {
-      await vscode.commands.executeCommand("gitLogView.commit.focus");
-      await sleep(1000);
+      await sleep(500);
       await screenshot("commit-view");
     }
-    assert.equal(await api.commitView.commit("feat: e2e 提交", false, false), true);
-    let r = await until((x) => x.commits[0]?.subject === "feat: e2e 提交", "Git Log 里出现新提交");
-    r = await act("select", 0);
-    assert.deepEqual(r.details?.files, ["A e2e 新文件.txt", "M renamed.txt"]);
-    assert.deepEqual(
-      api.changes.list().find((x) => x.root === fx.root)!.changes.map((c) => `${c.status} ${c.path}`),
-      ["M dir/sub/c.txt"],
-      "没勾选的 c.txt 应该还在",
-    );
-    assert.deepEqual(api.changes.counts(), { checked: 0, total: 1 }, "之前取消勾选的 c.txt 刷新后仍保持不勾");
-    // 修订：不勾任何文件，只改信息
-    assert.equal(await api.commitView.commit("feat: e2e 提交（改）", true, false), true);
-    r = await until((x) => x.commits[0]?.subject === "feat: e2e 提交（改）", "修订后的提交");
-    assert.equal(r.commits[1].subject, "feat: 自动刷新测试", "修订不应新增提交");
-    r = await act("select", 0);
-    assert.deepEqual(r.details?.files, ["A e2e 新文件.txt", "M renamed.txt"], "修订只改信息，文件不变");
+    await cv("clickCommit");
+    let lr = await until((x) => x.commits[0]?.subject === "feat: e2e 提交", "Git Log 里出现新提交");
+    lr = await act("select", 0);
+    assert.deepEqual(lr.details?.files, ["A e2e 新文件.txt", "M renamed.txt"]);
+    r = await cvUntil((x) => x.rows.length === 3 && x.message === "", "提交后列表只剩没勾选的 c.txt、信息框清空");
+    assert.deepEqual(r.rows, ["[ ] alpha main", "[ ] 更改 1 个文件", "[ ] c.txt dir/sub"], "没勾选的 c.txt 应该还在，且仍然不勾");
+    assert.equal(r.commitDisabled, true);
+    // 修订：不勾任何文件，勾上「修订」自动填入上次信息，只改信息
+    r = await cv("amend", true);
+    r = await cvUntil((x) => x.message === "feat: e2e 提交", "修订时填入上次提交信息");
+    assert.equal(r.commitLabel, "修订提交");
+    assert.equal(r.commitDisabled, false);
+    await cv("setMessage", "feat: e2e 提交（改）");
+    await cv("clickCommit");
+    lr = await until((x) => x.commits[0]?.subject === "feat: e2e 提交（改）", "修订后的提交");
+    assert.equal(lr.commits[1].subject, "feat: 自动刷新测试", "修订不应新增提交");
+    lr = await act("select", 0);
+    assert.deepEqual(lr.details?.files, ["A e2e 新文件.txt", "M renamed.txt"], "修订只改信息，文件不变");
+    r = await cvUntil((x) => !x.amend && x.message === "", "修订完成后复位");
+    assert.equal(r.commitLabel, "提交");
     // 没勾文件、也不是修订：不提交
     assert.equal(await api.commitView.commit("x", false, false), false);
   });
@@ -579,7 +616,7 @@ export async function run(): Promise<void> {
       await until((x) => x.root === shotRoot && x.commitCount > 0, "切到截图仓库");
       fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "截图用的改动\n");
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
-      await vscode.commands.executeCommand("gitLogView.changes.focus");
+      await vscode.commands.executeCommand("gitLogView.commit.focus");
       await vscode.commands.executeCommand("gitLogView.open");
       // 面板放大，接近平时看日志的样子
       await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");

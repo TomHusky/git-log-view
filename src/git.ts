@@ -452,6 +452,19 @@ export function changePaths(c: WorkingChange): string[] {
   return c.oldPath ? [c.path, c.oldPath] : [c.path];
 }
 
+/** 最近几次提交的完整信息（新的在前），给提交框的「历史」菜单用 */
+export async function recentMessages(root: string, n = 12): Promise<string[]> {
+  try {
+    const out = await git(root, ["log", `-${n}`, "--format=%B%x1e", "HEAD", "--"]);
+    return out
+      .split("\x1e")
+      .map((m) => m.replace(/\s+$/, "").replace(/^\s+/, ""))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 export async function lastCommitMessage(root: string): Promise<string> {
   try {
     return (await git(root, ["log", "-1", "--format=%B", "HEAD", "--"])).replace(/\s+$/, "");

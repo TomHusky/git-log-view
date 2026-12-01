@@ -21,6 +21,8 @@ import {
   rollbackChanges,
 } from "../src/git";
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
+import { fileIconName, folderIconName } from "../src/webview/fileIcons";
+import { ICON_SVG } from "../src/webview/fileIconData";
 import { BRANCH_ALL, BRANCH_HEAD, type LogQuery } from "../src/shared/protocol";
 import { isolateGitConfig, makeFixtureRepo, makeWorkRepo, tmpDir } from "./fixture";
 
@@ -476,4 +478,38 @@ test("多选提交：改动合并（多次修改一次、增后删抵消、改�
       `R a.txt -> renamed.txt ${fx.h["init: 初始化项目"].slice(0, 7)}..${fx.h["refactor: rename a"].slice(0, 7)}`,
     ],
   );
+});
+
+test("文件图标：按文件名 / 扩展名 / 组合扩展名 / 目录名挑图标，没见过的类型用通用文件图标，所有图标都有 SVG", () => {
+  const cases: Record<string, string> = {
+    "Main.java": "java",
+    "style.css": "css",
+    "app.js": "javascript",
+    "index.html": "html",
+    "a.md": "markdown",
+    "README.md": "readme",
+    "package.json": "nodejs",
+    "pom.xml": "maven",
+    Dockerfile: "docker",
+    "foo.d.ts": "typescript-def",
+    "x.test.ts": "test-ts",
+    "App.tsx": "react_ts",
+    "c.sql": "database",
+    "UserMapper.xml": "xml",
+    "notes.txt": "document",
+    ".gitignore": "git",
+    "z.zzz": "file",
+    "无扩展名": "file",
+  };
+  for (const [name, icon] of Object.entries(cases)) assert.equal(fileIconName(name), icon, name);
+  assert.equal(fileIconName("MAIN.JAVA"), "java", "不区分大小写");
+  assert.equal(folderIconName("src", false), "folder-src");
+  assert.equal(folderIconName("node_modules", false), "folder-node");
+  assert.equal(folderIconName("weird", false), "folder");
+  assert.equal(folderIconName("weird", true), "folder-open");
+  assert.ok(folderIconName("src", true).startsWith("folder-src"));
+  for (const name of Object.values(cases).concat(["folder", "folder-open", "file"])) {
+    assert.match(ICON_SVG[name] ?? "", /^<svg[\s\S]*<\/svg>$/, `${name} 缺少 SVG`);
+  }
+  assert.ok(!Object.values(ICON_SVG).some((svg) => /\sstyle=|<style/.test(svg)), "图标不能带内联 style（webview 的 CSP 会拦掉）");
 });
