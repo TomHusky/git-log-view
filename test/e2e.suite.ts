@@ -9,6 +9,7 @@ import { BRANCH_ALL, BRANCH_HEAD } from "../src/shared/protocol";
 import { addCommit, type Fixture } from "./fixture";
 
 interface Report {
+  branches: { visible: boolean; rows: string[]; selected: string | null; current: string | null };
   layout: {
     width: number;
     narrow: boolean;
@@ -136,11 +137,13 @@ export async function run(): Promise<void> {
   const text = async (uri: vscode.Uri): Promise<string> => (await vscode.workspace.openTextDocument(uri)).getText();
   const hashOf = (subject: string): string => fx.h[subject];
 
-  const SIDEBAR = "workbench.view.extension.gitLogView";
-  const PANEL = "workbench.panel.output";
+  const PANEL = "workbench.view.extension.gitLogView";
+  const EXPLORER = "workbench.view.explorer";
   /** 和用户拖动视图一样把它挪到别的容器（会新建 webview） */
   const moveView = async (destinationId: string): Promise<void> => {
     await vscode.commands.executeCommand("vscode.moveViews", { viewIds: ["gitLogView.log"], destinationId });
+    // 挪完显式打开一次：用户拖动时视图本来就会显示出来；不打开的话新 webview 偶尔停在没真正显示的状态
+    await vscode.commands.executeCommand("gitLogView.open");
   };
   /** 等新 webview 建好并就绪（移动视图会重建 webview），超时时带上事件记录 */
   const viewReady = async (what: string): Promise<void> => {
@@ -156,35 +159,51 @@ export async function run(): Promise<void> {
   await vscode.commands.executeCommand("gitLogView.open");
   console.log("\nGit Log View e2e");
 
-  await step("左侧活动栏打开：上下排布，过滤栏收起，列表去掉作者列", async () => {
-    const r = await until((x) => x.commitCount === 7 && x.details !== null, "默认仓库加载完");
+  await step("底部面板打开：左右排布，左边分支树（本地 / 远程 / 标签、当前分支、默认分支、领先数）", async () => {
+    const r = await until((x) => x.commitCount === 7 && x.details !== null && x.branches.rows.length > 0, "默认仓库加载完");
     const l = r.layout;
-    assert.ok(l.width > 0 && l.width < 640, `侧栏宽度应小于 640，实际 ${l.width}`);
-    assert.equal(l.narrow, true);
-    assert.equal(l.detailsBelow, true, "详情应在列表下面");
-    assert.equal(l.compact, true);
-    assert.equal(l.authorColumn, false);
-    assert.equal(l.tiny, false, "默认侧栏宽度下应显示日期");
-    assert.match(l.dateText, /^(\d{2}:\d{2}|昨天|\d{2}\/\d{2}|\d{4}\/\d{2}\/\d{2})$/, `短日期：${l.dateText}`);
-    assert.equal(l.filtersToggle, true);
-    assert.equal(l.authorField, false, "没设值的作者过滤应收起");
-    assert.deepEqual(l.firstLine, ["search", "branch", "filters-toggle"], "搜索框、分支、筛选按钮应在同一行");
-    // 多仓库时仓库下拉单独占一行，再加一行搜索 / 分支 / 筛选
-    assert.equal(r.toolbar.repoSelectVisible, true);
-    assert.ok(l.toolbarHeight < 64, `收起时过滤栏应只有两行（仓库 + 搜索），实际高 ${l.toolbarHeight}`);
+    assert.ok(l.width >= 640, `面板宽度 ${l.width}`);
+    assert.equal(l.narrow, false);
+    assert.equal(l.detailsRight, true, "详情应在列表右边");
+    assert.equal(l.authorColumn, true);
+    assert.match(l.dateText, /^(今天|昨天|\d{4}\/\d{2}\/\d{2}) \d{2}:\d{2}$/, `完整日期：${l.dateText}`);
+    assert.equal(l.filtersToggle, false);
+    assert.equal(l.authorField, true);
+    assert.equal(r.branches.visible, true);
+    assert.deepEqual(r.branches.rows, [
+      "所有分支",
+      "HEAD（当前分支） main",
+      "▾ 本地 3",
+      "main ↗1",
+      "feature",
+      "old",
+      "▸ 远程 1",
+      "▸ 标签 1",
+    ]);
+    assert.equal(r.branches.selected, "所有分支");
+    assert.equal(r.branches.current, "main ↗1");
   });
 
-  await step("侧栏里展开 / 收起筛选；设了值的过滤项收起时也显示", async () => {
-    let r = await act("toggleFilters");
-    assert.equal(r.layout.authorField, true);
-    assert.equal(r.layout.pathField, true);
-    r = await act("toggleFilters");
-    assert.equal(r.layout.authorField, false);
-    r = await act("setQuery", { author: "Bob" });
-    assert.equal(r.layout.authorField, true, "已按作者过滤时应一直显示作者框");
-    assert.equal(r.layout.pathField, false);
-    r = await act("setQuery", DEFAULT_QUERY);
+  await step("分支树：点分支只看该分支，展开远程，搜索，点「所有分支」恢复", async () => {
+    let r = await act("clickBranch", "refs/heads/feature");
+    assert.equal(r.query.branch, "refs/heads/feature");
+    assert.equal(r.toolbar.branch, "refs/heads/feature", "上面的分支下拉也要跟着变");
+    assert.deepEqual(
+      r.commits.map((c) => c.subject),
+      ["feat: tweak c", "feat: add c", "init: 初始化项目"],
+    );
+    assert.equal(r.branches.selected, "feature");
+    r = await act("clickBranch", "remote");
+    assert.ok(r.branches.rows.includes("▾ 远程 1") && r.branches.rows.includes("▾ origin"), r.branches.rows.join(" | "));
+    r = await act("clickBranch", "refs/remotes/origin/main");
+    assert.equal(r.commits[0].subject, "chore: remove b");
+    r = await act("searchBranch", "fea");
+    assert.deepEqual(r.branches.rows, ["▾ 本地 3", "feature"]);
+    r = await act("searchBranch", "");
+    r = await act("clickBranch", "remote");
+    r = await act("clickBranch", "*all*");
     assert.equal(r.commitCount, 7);
+    assert.equal(r.branches.selected, "所有分支");
   });
 
   await step("加载默认仓库的全部提交、分支图、引用标签、仓库下拉", async () => {
@@ -268,62 +287,40 @@ export async function run(): Promise<void> {
     await act("toggleDir", "dir");
   });
 
-  await step("拖到底部面板：自动变成左右排布，作者列、完整日期、过滤项都回来；拖回侧栏又变回上下排布", async () => {
+  await step("拖到侧栏：上下排布、过滤栏收起、去掉作者列和分支树；拖回底部面板恢复", async () => {
     const before = api.provider.viewStatus().events.length;
-    await moveView(PANEL);
-    console.log(`    移到面板后：${JSON.stringify(api.provider.viewStatus())}`);
-    // 和输出视图挤在同一个面板容器里只能分到一半宽；藏掉输出视图，等于用户把它拖成面板里单独的一个标签
-    await vscode.commands.executeCommand("workbench.panel.output.removeView");
-    console.log(`    藏掉输出视图后：${JSON.stringify(api.provider.viewStatus())}`);
-    // 藏掉输出视图会让面板重新布局，新 webview 偶尔停在「API 说可见、实际没显示」的状态（消息一直不处理），
-    // 用户拖动视图时视图本来就会被显示出来；这里同样显式打开一次
-    await vscode.commands.executeCommand("gitLogView.open");
-    let r: Report;
-    try {
-      await viewReady("移到面板");
-      assert.ok(api.provider.viewStatus().events.slice(before).includes("resolve"), "移动视图应重建 webview");
-      r = await until((x) => !x.layout.narrow && x.commitCount === 7 && x.details !== null, "移到面板后重新加载");
-    } catch (e) {
-      await screenshot("fail-move-panel").catch(() => undefined);
-      throw e;
-    }
+    await moveView(EXPLORER);
+    await viewReady("移到侧栏");
+    assert.ok(api.provider.viewStatus().events.slice(before).includes("resolve"), "移动视图应重建 webview");
+    let r = await until((x) => x.layout.narrow && x.commitCount === 7 && x.details !== null, "移到侧栏后重新加载");
     const l = r.layout;
-    assert.ok(l.width >= 640, `面板宽度 ${l.width}`);
-    assert.equal(l.detailsRight, true, "详情应在列表右边");
-    assert.equal(l.compact, false);
-    assert.equal(l.authorColumn, true);
-    assert.match(l.dateText, /^(今天|昨天|\d{4}\/\d{2}\/\d{2}) \d{2}:\d{2}$/, `完整日期：${l.dateText}`);
-    assert.equal(l.filtersToggle, false);
-    assert.equal(l.authorField, true, "宽的时候过滤项全部显示");
-    assert.deepEqual(r.graphRows.map((g) => g.col), [0, 0, 0, 0, 1, 1, 0]);
+    assert.ok(l.width < 640, `侧栏宽度 ${l.width}`);
+    assert.equal(l.detailsBelow, true, "详情应在列表下面");
+    assert.equal(l.compact, true);
+    assert.equal(l.authorColumn, false);
+    assert.match(l.dateText, /^(\d{2}:\d{2}|昨天|\d{2}\/\d{2}|\d{4}\/\d{2}\/\d{2})$/, `短日期：${l.dateText}`);
+    assert.equal(r.branches.visible, false, "窄的时候不显示分支树");
+    assert.equal(l.filtersToggle, true);
+    assert.equal(l.authorField, false, "没设值的作者过滤应收起");
+    assert.deepEqual(l.firstLine, ["search", "branch", "filters-toggle"]);
+    r = await act("toggleFilters");
+    assert.equal(r.layout.authorField, true);
+    r = await act("toggleFilters");
+    assert.equal(r.layout.authorField, false);
+    r = await act("setQuery", { author: "Bob" });
+    assert.equal(r.layout.authorField, true, "已按作者过滤时应一直显示作者框");
+    r = await act("setQuery", DEFAULT_QUERY);
     if (process.env.GLV_SHOT_DIR) {
-      await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");
       await act("select", 2);
       await sleep(800);
-      await screenshot("panel-dark");
-      await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");
+      await screenshot("log-in-sidebar");
     }
-    await moveView(SIDEBAR);
-    await viewReady("移回侧栏");
-    r = await until((x) => x.layout.narrow && x.layout.width > 0 && x.commitCount === 7, "移回侧栏");
-    assert.equal(r.layout.detailsBelow, true);
+    await moveView(PANEL);
+    await viewReady("移回面板");
+    r = await until((x) => !x.layout.narrow && x.layout.width > 0 && x.commitCount === 7, "移回面板");
+    assert.equal(r.layout.detailsRight, true);
+    assert.equal(r.branches.visible, true);
   });
-
-  if (process.env.GLV_SHOT_DIR) {
-    await step("截图：侧栏（深色 / 浅色主题）", async () => {
-      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
-      await act("select", 3);
-      await act("select", 2);
-      await sleep(800);
-      await screenshot("sidebar-dark");
-      const cfg = vscode.workspace.getConfiguration("workbench");
-      await cfg.update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
-      await sleep(1500);
-      await screenshot("sidebar-light");
-      await cfg.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
-      await sleep(500);
-    });
-  }
 
   await step("按作者过滤：只剩 Bob 的提交，不画分支图并提示原因", async () => {
     const r = await act("setQuery", { author: "Bob" });
@@ -370,6 +367,61 @@ export async function run(): Promise<void> {
     assert.deepEqual(r.domRows[1].refs, [], "main 标签应移到新提交上");
   });
 
+  await step("左侧提交视图：列出未提交的改动，默认勾选已跟踪的，只提交勾选的文件；修订上次提交只改信息", async () => {
+    await vscode.commands.executeCommand("gitLogView.changes.focus");
+    fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "e2e 改动\n");
+    fs.writeFileSync(path.join(fx.root, "dir/sub/c.txt"), "c3\n");
+    fs.writeFileSync(path.join(fx.root, "e2e 新文件.txt"), "new\n");
+    const t0 = Date.now();
+    while (api.changes.counts().total !== 3) {
+      if (Date.now() - t0 > 15000) throw new Error(`改动列表没刷新：${JSON.stringify(api.changes.list())}`);
+      await sleep(150);
+    }
+    assert.deepEqual(api.changes.counts(), { checked: 2, total: 3 }, "未跟踪的文件默认不勾");
+    // 两个仓库：顶层是仓库节点（没有改动的 bulk 不显示），下面是「更改」「未跟踪的文件」
+    const tree = api.changesTree;
+    const top = tree.getChildren();
+    assert.equal(top.length, 1);
+    const groups = tree.getChildren(top[0]);
+    assert.deepEqual(groups.map((g) => (tree.getTreeItem(g).label as string)), ["更改", "未跟踪的文件"]);
+    const files = tree.getChildren(groups[0]);
+    assert.deepEqual(
+      files.map((f) => [tree.getTreeItem(f).label, tree.getTreeItem(f).description, tree.getTreeItem(f).checkboxState]),
+      [
+        ["c.txt", "dir/sub", vscode.TreeItemCheckboxState.Checked],
+        ["renamed.txt", "", vscode.TreeItemCheckboxState.Checked],
+      ],
+    );
+    // 取消勾选 c.txt，勾上新文件
+    const repoChanges = api.changes.list().find((x) => x.root === fx.root)!.changes;
+    api.changes.setChecked(fx.root, repoChanges.filter((c) => c.path === "dir/sub/c.txt"), false);
+    api.changes.setChecked(fx.root, repoChanges.filter((c) => c.status === "?"), true);
+    assert.deepEqual(api.changes.counts(), { checked: 2, total: 3 });
+    if (process.env.GLV_SHOT_DIR) {
+      await vscode.commands.executeCommand("gitLogView.commit.focus");
+      await sleep(1000);
+      await screenshot("commit-view");
+    }
+    assert.equal(await api.commitView.commit("feat: e2e 提交", false, false), true);
+    let r = await until((x) => x.commits[0]?.subject === "feat: e2e 提交", "Git Log 里出现新提交");
+    r = await act("select", 0);
+    assert.deepEqual(r.details?.files, ["A e2e 新文件.txt", "M renamed.txt"]);
+    assert.deepEqual(
+      api.changes.list().find((x) => x.root === fx.root)!.changes.map((c) => `${c.status} ${c.path}`),
+      ["M dir/sub/c.txt"],
+      "没勾选的 c.txt 应该还在",
+    );
+    assert.deepEqual(api.changes.counts(), { checked: 0, total: 1 }, "之前取消勾选的 c.txt 刷新后仍保持不勾");
+    // 修订：不勾任何文件，只改信息
+    assert.equal(await api.commitView.commit("feat: e2e 提交（改）", true, false), true);
+    r = await until((x) => x.commits[0]?.subject === "feat: e2e 提交（改）", "修订后的提交");
+    assert.equal(r.commits[1].subject, "feat: 自动刷新测试", "修订不应新增提交");
+    r = await act("select", 0);
+    assert.deepEqual(r.details?.files, ["A e2e 新文件.txt", "M renamed.txt"], "修订只改信息，文件不变");
+    // 没勾文件、也不是修订：不提交
+    assert.equal(await api.commitView.commit("x", false, false), false);
+  });
+
   await step("切换仓库 + 分页加载 + 虚拟滚动（1000 个提交）", async () => {
     let r = await until((x) => x.root === fx.bulk && x.commitCount > 0, "切到 bulk 仓库", () => act("selectRepo", fx.bulk));
     assert.equal(r.commitCount, 400);
@@ -387,6 +439,25 @@ export async function run(): Promise<void> {
     assert.equal(new Set(r.commits.map((c) => c.hash)).size, 1000, "分页之间不应有重复或遗漏");
     assert.match(r.status, /^1000 个提交/);
   });
+
+  if (process.env.GLV_SHOT_DIR) {
+    await step("截图：底部面板 + 左侧提交视图（深色 / 浅色）", async () => {
+      await act("selectRepo", fx.root);
+      await until((x) => x.root === fx.root && x.commitCount > 0, "切回 alpha");
+      fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "截图用的改动\n");
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await vscode.commands.executeCommand("gitLogView.changes.focus");
+      await vscode.commands.executeCommand("gitLogView.open");
+      await act("select", 4);
+      await sleep(1500);
+      await screenshot("panel-dark");
+      const cfg = vscode.workspace.getConfiguration("workbench");
+      await cfg.update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
+      await sleep(1500);
+      await screenshot("panel-light");
+      await cfg.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
+    });
+  }
 
   console.log(`\n  ${passed.length} 通过，${failed.length} 失败\n`);
   if (failed.length) throw new Error(`e2e 失败：\n  ${failed.join("\n  ")}`);

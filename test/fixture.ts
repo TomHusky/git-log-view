@@ -109,6 +109,9 @@ export function makeFixtureRepo(root: string): Fixture {
   run(["branch", "old", h["init: 初始化项目"]]);
   run(["update-ref", "refs/remotes/origin/main", h["chore: remove b"]]);
   run(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  // main 跟踪 origin/main（领先 1 个提交）；远程地址不存在也没关系，只用来算领先 / 落后
+  run(["remote", "add", "origin", path.join(path.dirname(root), "no-such-remote.git")]);
+  run(["branch", "-q", "--set-upstream-to=origin/main", "main"]);
 
   const order = [
     "feat: 二进制图片",
@@ -152,4 +155,29 @@ export function addCommit(root: string, file: string, subject: string): string {
     env: { ...env, GIT_AUTHOR_NAME: "Alice", GIT_AUTHOR_EMAIL: "alice@example.com", GIT_COMMITTER_NAME: "Alice", GIT_COMMITTER_EMAIL: "alice@example.com" },
   });
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env }).toString().trim();
+}
+
+/** 让被测代码里直接调用的 git 也用隔离的配置（不受用户全局的 gpgsign、hooksPath 等影响）。 */
+export function isolateGitConfig(root: string): void {
+  const env = makeEnv(path.dirname(root));
+  process.env.GIT_CONFIG_GLOBAL = env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+}
+
+/** 普通的线性小仓库：a.txt、b.txt、dir/c.txt 各一个提交，用来测提交 / 回滚。 */
+export function makeWorkRepo(root: string): void {
+  fs.mkdirSync(root, { recursive: true });
+  const env = makeEnv(path.dirname(root));
+  const run = (args: string[]): void => {
+    execFileSync("git", args, { cwd: root, env });
+  };
+  run(["init", "-q", "-b", "main"]);
+  run(["config", "user.name", "Alice"]);
+  run(["config", "user.email", "alice@example.com"]);
+  fs.writeFileSync(path.join(root, "a.txt"), "a1\n");
+  fs.writeFileSync(path.join(root, "b.txt"), "b1\n");
+  fs.mkdirSync(path.join(root, "dir"));
+  fs.writeFileSync(path.join(root, "dir", "c.txt"), "c1\n");
+  run(["add", "-A"]);
+  run(["commit", "-q", "-m", "init"]);
 }

@@ -58,6 +58,11 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
   // ------------------------------------------------------------ 对外命令
 
+  /** 当前显示的仓库（左侧提交视图修订时用） */
+  currentRoot(): string | null {
+    return this.root;
+  }
+
   async refresh(): Promise<void> {
     await this.pushState("changed", true);
   }

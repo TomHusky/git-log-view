@@ -143,7 +143,8 @@ export class RepoManager implements vscode.Disposable {
       });
       void gitDirs(root).then((dirs) => {
         if (!dirs || disposed) return;
-        const patterns = [new vscode.RelativePattern(vscode.Uri.file(dirs.gitDir), "HEAD")];
+        // index：暂存 / 取消暂存；MERGE_HEAD：开始 / 结束合并（左侧改动列表要刷新）
+        const patterns = [new vscode.RelativePattern(vscode.Uri.file(dirs.gitDir), "{HEAD,index,MERGE_HEAD}")];
         // refs 下是松散引用，packed-refs 是打包后的引用，reftable 是新版 git 的可选存储格式
         patterns.push(new vscode.RelativePattern(vscode.Uri.file(dirs.commonDir), "{packed-refs,refs/**,reftable/**}"));
         for (const p of patterns) {

@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import { test } from "node:test";
-import { getCommitDetails, getHead, getLogPage, getRefs, parseNameStatus, readBlob } from "../src/git";
+import * as fs from "node:fs";
+import {
+  commitChanges,
+  getCommitDetails,
+  getHead,
+  getLogPage,
+  getRefs,
+  getStatus,
+  git,
+  lastCommitMessage,
+  parseNameStatus,
+  parseStatus,
+  parseTrack,
+  pushTarget,
+  readBlob,
+  rollbackChanges,
+} from "../src/git";
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import { BRANCH_ALL, BRANCH_HEAD, type LogQuery } from "../src/shared/protocol";
-import { makeFixtureRepo, tmpDir } from "./fixture";
+import { isolateGitConfig, makeFixtureRepo, makeWorkRepo, tmpDir } from "./fixture";
 
 // ------------------------------------------------------------------ 分支图
 
@@ -124,6 +140,10 @@ test("引用：本地 / 远程 / 附注标签解引用到提交，origin/HEAD �
   assert.equal(byName["v1"].type, "tag");
   assert.equal(byName["v1"].hash, fx.h["Merge branch 'feature'"], "附注标签应解引用到合并提交");
   assert.equal(byName["origin/HEAD"], undefined);
+  assert.deepEqual(byName["main"].track, { upstream: "origin/main", ahead: 1, behind: 0, gone: false });
+  assert.equal(byName["main"].isDefault, true, "origin/HEAD 指向 origin/main，本地 main 是默认分支");
+  assert.equal(byName["feature"].track, undefined);
+  assert.equal(byName["feature"].isDefault, undefined);
   const head = await getHead(fx.root);
   assert.deepEqual(head, { hash: fx.h["feat: 二进制图片"], branch: "main" });
 });
@@ -256,4 +276,149 @@ test("parseNameStatus：复制 / 重命名带相似度、空输出", () => {
     { status: "C", oldPath: "a", path: "b" },
     { status: "M", path: "x" },
   ]);
+});
+
+// ------------------------------------------------------------------ 未提交的改动
+
+test("parseTrack / parseStatus：领先落后、重命名、冲突、未跟踪、暂存 + 工作区合并", () => {
+  assert.deepEqual(parseTrack("ahead 1, behind 29"), { ahead: 1, behind: 29, gone: false });
+  assert.deepEqual(parseTrack("behind 3"), { ahead: 0, behind: 3, gone: false });
+  assert.deepEqual(parseTrack("gone"), { ahead: 0, behind: 0, gone: true });
+  assert.deepEqual(parseTrack(""), { ahead: 0, behind: 0, gone: false });
+  const out = ["MM a.txt", "R  new name.txt", "old name.txt", " D gone.txt", "AM added.txt", "UU conflict.txt", "?? 新文件.txt", "!! ignored.log", ""].join("\0");
+  assert.deepEqual(parseStatus(out), [
+    { path: "a.txt", status: "M" },
+    { path: "added.txt", status: "A" },
+    { path: "conflict.txt", status: "U" },
+    { path: "gone.txt", status: "D" },
+    { path: "new name.txt", oldPath: "old name.txt", status: "R" },
+    { path: "新文件.txt", status: "?" },
+  ]);
+  assert.deepEqual(parseStatus(""), []);
+});
+
+function workRepo(): string {
+  const root = path.join(tmpDir("glv-work-"), "repo");
+  makeWorkRepo(root);
+  isolateGitConfig(root);
+  return root;
+}
+const write = (root: string, rel: string, text: string): void => fs.writeFileSync(path.join(root, rel), text);
+const read = (root: string, rel: string): string => fs.readFileSync(path.join(root, rel), "utf8");
+const show = (root: string, spec: string): Promise<string> => git(root, ["show", spec]);
+
+test("提交：只提交勾选的文件（含未跟踪），没勾选的改动原样留着，即使已暂存", async () => {
+  const root = workRepo();
+  write(root, "a.txt", "a2\n");
+  write(root, "b.txt", "b2\n");
+  await git(root, ["add", "b.txt"]); // b 已暂存但不勾选
+  write(root, "dir/c.txt", "c2\n");
+  write(root, "new 文件[1].txt", "n\n"); // 文件名带通配符字符
+  const status = await getStatus(root);
+  assert.deepEqual(
+    status.map((c) => `${c.status} ${c.path}`),
+    ["M a.txt", "M b.txt", "M dir/c.txt", "? new 文件[1].txt"],
+  );
+  const pick = status.filter((c) => c.path === "a.txt" || c.path === "new 文件[1].txt");
+  const hash = await commitChanges(root, { message: "feat: 第一行\n\n# 不是注释\n- 列表", changes: pick, amend: false });
+  assert.equal((await getHead(root)).hash, hash);
+  assert.equal(await lastCommitMessage(root), "feat: 第一行\n\n# 不是注释\n- 列表");
+  assert.equal(await show(root, "HEAD:a.txt"), "a2\n");
+  assert.equal(await show(root, "HEAD:new 文件[1].txt"), "n\n");
+  assert.equal(await show(root, "HEAD:b.txt"), "b1\n", "没勾选的 b 不应被提交");
+  assert.equal(await show(root, "HEAD:dir/c.txt"), "c1\n");
+  const after = await getStatus(root);
+  assert.deepEqual(
+    after.map((c) => `${c.status} ${c.path}`),
+    ["M b.txt", "M dir/c.txt"],
+  );
+  assert.equal(await git(root, ["diff", "--cached", "--name-only"]), "b.txt\n", "b 仍是暂存状态");
+});
+
+test("提交：重命名带上新旧两个路径；删除；amend 只改信息时不带进已暂存的改动", async () => {
+  const root = workRepo();
+  await git(root, ["mv", "a.txt", "a-renamed.txt"]);
+  fs.rmSync(path.join(root, "dir/c.txt"));
+  const status = await getStatus(root);
+  assert.deepEqual(status, [
+    { path: "a-renamed.txt", oldPath: "a.txt", status: "R" },
+    { path: "dir/c.txt", status: "D" },
+  ]);
+  await commitChanges(root, { message: "refactor: rename", changes: status, amend: false });
+  assert.deepEqual(await getStatus(root), []);
+  const files = (await git(root, ["ls-tree", "-r", "--name-only", "HEAD"])).trim().split("\n");
+  assert.deepEqual(files, ["a-renamed.txt", "b.txt"]);
+
+  write(root, "b.txt", "b2\n");
+  await git(root, ["add", "b.txt"]);
+  const before = (await getHead(root)).hash;
+  await commitChanges(root, { message: "refactor: 改个名", changes: [], amend: true });
+  assert.notEqual((await getHead(root)).hash, before);
+  assert.equal(await lastCommitMessage(root), "refactor: 改个名");
+  assert.equal(await show(root, "HEAD:b.txt"), "b1\n", "amend 只改信息，不应带进已暂存的 b");
+  assert.equal((await git(root, ["rev-list", "--count", "HEAD"])).trim(), "2", "amend 不新增提交");
+
+  await assert.rejects(commitChanges(root, { message: "x", changes: [], amend: false }), /没有勾选/);
+  await assert.rejects(commitChanges(root, { message: "  ", changes: await getStatus(root), amend: false }), /不能为空/);
+});
+
+test("回滚：修改和删除恢复成 HEAD，新增的取消跟踪但文件留在磁盘，重命名还原", async () => {
+  const root = workRepo();
+  write(root, "a.txt", "a2\n");
+  fs.rmSync(path.join(root, "b.txt"));
+  write(root, "added.txt", "x\n");
+  await git(root, ["add", "added.txt"]);
+  await git(root, ["mv", "dir/c.txt", "dir/c2.txt"]);
+  const status = await getStatus(root);
+  assert.deepEqual(
+    status.map((c) => `${c.status} ${c.path}`),
+    ["M a.txt", "A added.txt", "D b.txt", "R dir/c2.txt"],
+  );
+  await rollbackChanges(root, status);
+  assert.equal(read(root, "a.txt"), "a1\n");
+  assert.equal(read(root, "b.txt"), "b1\n");
+  assert.equal(read(root, "dir/c.txt"), "c1\n");
+  assert.equal(read(root, "added.txt"), "x\n", "新增的文件不能被删掉");
+  assert.deepEqual(
+    (await getStatus(root)).map((c) => `${c.status} ${c.path}`),
+    ["? added.txt", "? dir/c2.txt"],
+  );
+});
+
+test("推送目标：有上游时给出领先数，没有上游时建议 origin 同名分支，游离 HEAD 不能推", async () => {
+  const t = await pushTarget(fx.root);
+  assert.deepEqual(t, { branch: "main", upstream: "origin/main", remote: "origin", ahead: 1 });
+  const root = workRepo();
+  assert.deepEqual(await pushTarget(root), { branch: "main", upstream: null, remote: null, ahead: null });
+  await git(root, ["remote", "add", "origin", "/nonexistent"]);
+  assert.deepEqual(await pushTarget(root), { branch: "main", upstream: null, remote: "origin", ahead: null });
+  await git(root, ["checkout", "-q", "--detach"]);
+  assert.equal(await pushTarget(root), null);
+});
+
+test("提交：合并冲突时整体提交成合并提交；还有冲突标记时拒绝", async () => {
+  const root = workRepo();
+  await git(root, ["checkout", "-q", "-b", "other"]);
+  write(root, "a.txt", "other\n");
+  await git(root, ["commit", "-q", "-am", "other"]);
+  await git(root, ["checkout", "-q", "main"]);
+  write(root, "a.txt", "main\n");
+  await git(root, ["commit", "-q", "-am", "main"]);
+  await assert.rejects(git(root, ["merge", "-q", "other"]));
+  write(root, "b.txt", "b2\n"); // 合并时顺手改的
+  let status = await getStatus(root);
+  assert.deepEqual(
+    status.map((c) => `${c.status} ${c.path}`),
+    ["U a.txt", "M b.txt"],
+  );
+  await assert.rejects(commitChanges(root, { message: "merge", changes: status, amend: false }), /冲突标记/);
+  await assert.rejects(commitChanges(root, { message: "merge", changes: status, amend: true }), /正在合并/);
+  write(root, "a.txt", "resolved\n");
+  status = await getStatus(root);
+  await commitChanges(root, { message: "Merge branch 'other'", changes: status, amend: false });
+  const parents = (await git(root, ["rev-list", "--parents", "-n", "1", "HEAD"])).trim().split(" ");
+  assert.equal(parents.length, 3, "应是有两个父提交的合并提交");
+  assert.equal(await show(root, "HEAD:a.txt"), "resolved\n");
+  assert.equal(await show(root, "HEAD:b.txt"), "b2\n");
+  assert.deepEqual(await getStatus(root), []);
 });

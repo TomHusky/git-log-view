@@ -1,8 +1,8 @@
 {
   "name": "git-log-view",
   "displayName": "Git Log View",
-  "description": "IDEA 风格的 Git 提交记录面板：分支图、过滤、变更文件树、原生 diff、文件历史",
-  "version": "0.1.1",
+  "description": "IDEA 风格的 Git：底部 Git Log（分支树、分支图、过滤、变更文件、原生 diff、文件历史）+ 左侧提交视图（勾选文件提交、修订、推送、回滚）",
+  "version": "0.2.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -25,6 +25,13 @@
     "viewsContainers": {
       "activitybar": [
         {
+          "id": "gitLogCommit",
+          "title": "提交",
+          "icon": "media/commit.svg"
+        }
+      ],
+      "panel": [
+        {
           "id": "gitLogView",
           "title": "Git Log",
           "icon": "media/icon.svg"
@@ -36,6 +43,17 @@
         {
           "id": "gitLogView.log",
           "name": "Git Log",
+          "type": "webview"
+        }
+      ],
+      "gitLogCommit": [
+        {
+          "id": "gitLogView.changes",
+          "name": "更改"
+        },
+        {
+          "id": "gitLogView.commitMessage",
+          "name": "提交信息",
           "type": "webview"
         }
       ]
@@ -57,6 +75,35 @@
         "title": "显示文件历史 (Git Log)",
         "category": "Git Log",
         "icon": "$(history)"
+      },
+      {
+        "command": "gitLogView.changes.refresh",
+        "title": "刷新",
+        "category": "Git Log",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gitLogView.changes.rollback",
+        "title": "回滚",
+        "category": "Git Log",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gitLogView.changes.openDiff",
+        "title": "查看差异",
+        "category": "Git Log",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "gitLogView.changes.openFile",
+        "title": "打开文件",
+        "category": "Git Log",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "gitLogView.commit.focus",
+        "title": "提交…",
+        "category": "Git Log"
       }
     ],
     "menus": {
@@ -65,6 +112,16 @@
           "command": "gitLogView.refresh",
           "when": "view == gitLogView.log",
           "group": "navigation"
+        },
+        {
+          "command": "gitLogView.changes.refresh",
+          "when": "view == gitLogView.changes",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitLogView.changes.rollback",
+          "when": "view == gitLogView.changes",
+          "group": "navigation@2"
         }
       ],
       "explorer/context": [
@@ -99,6 +156,54 @@
         {
           "command": "gitLogView.showFileHistory",
           "when": "resourceScheme == file"
+        },
+        {
+          "command": "gitLogView.changes.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "gitLogView.changes.openFile",
+          "when": "false"
+        },
+        {
+          "command": "gitLogView.changes.rollback",
+          "when": "false"
+        },
+        {
+          "command": "gitLogView.changes.refresh",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gitLogView.changes.openFile",
+          "when": "view == gitLogView.changes && viewItem =~ /^change-(changed|untracked|conflict)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "gitLogView.changes.rollback",
+          "when": "view == gitLogView.changes && viewItem =~ /^(change-(changed|deleted)|group-changes)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "gitLogView.changes.openDiff",
+          "when": "view == gitLogView.changes && viewItem =~ /^change-(changed|deleted|untracked)$/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "gitLogView.changes.openFile",
+          "when": "view == gitLogView.changes && viewItem =~ /^change-(changed|untracked|conflict)$/",
+          "group": "1_open@2"
+        },
+        {
+          "command": "gitLogView.showFileHistory",
+          "when": "view == gitLogView.changes && viewItem =~ /^change-(changed|deleted|conflict)$/",
+          "group": "2_history@1"
+        },
+        {
+          "command": "gitLogView.changes.rollback",
+          "when": "view == gitLogView.changes && viewItem =~ /^(change-(changed|deleted)|group-changes|repo)$/",
+          "group": "3_rollback@1"
         }
       ]
     }

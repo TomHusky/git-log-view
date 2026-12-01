@@ -109,12 +109,20 @@ interface Persist {
   detailsRatio: number;
   /** 上下排布时是否展开作者 / 日期 / 路径过滤 */
   filtersOpen: boolean;
+  /** 左右排布时是否显示左边的分支树、宽度、哪些分组折叠了 */
+  branchesOpen: boolean;
+  branchesWidth: number;
+  collapsedBranches: string[];
 }
 const persist: Persist = {
   detailsWidth: 420,
   infoRatio: 0.42,
   detailsRatio: 0.45,
   filtersOpen: false,
+  branchesOpen: true,
+  branchesWidth: 250,
+  // 远程分支和标签通常很多，默认收起
+  collapsedBranches: ["remote", "tags"],
   ...((vsc.getState() as Partial<Persist> | undefined) ?? {}),
 };
 const savePersist = (): void => vsc.setState(persist);
@@ -200,6 +208,9 @@ repoSel.title = "仓库";
 // 只在上下排布（窄）时出现：展开 / 收起作者、日期、路径过滤
 const filtersBtn = el("button", "filters-toggle");
 filtersBtn.title = "更多过滤条件：作者、日期、路径";
+// 只在左右排布时出现：显示 / 隐藏左边的分支树
+const branchesBtn = el("button", "branches-toggle", "分支树");
+branchesBtn.title = "显示 / 隐藏左边的分支树";
 
 function labeled(label: string, control: HTMLElement, cls: string): HTMLElement {
   const w = el("label", `field ${cls}`);
@@ -213,6 +224,7 @@ const sinceField = labeled("日期", sinceSel, "f-since secondary");
 const pathField = labeled("路径", pathInput, "f-path secondary");
 
 toolbar.append(
+  branchesBtn,
   searchInput,
   labeled("分支", branchSel, "f-branch"),
   filtersBtn,
@@ -246,7 +258,17 @@ const hSplit = el("div", "splitter-h");
 const infoEl = el("div", "info");
 detailsPane.append(filesHeader, filesEl, hSplit, infoEl);
 
-main.append(listPane, vSplit, detailsPane);
+// 左边的分支树（IDEA 的 Branches）：点哪个分支就只看哪个分支的提交
+const branchesPane = el("div", "branches-pane");
+const branchSearch = el("input", "branch-search");
+branchSearch.type = "text";
+branchSearch.placeholder = "分支或标签";
+const branchTree = el("div", "branch-tree");
+branchTree.tabIndex = 0;
+branchesPane.append(branchSearch, branchTree);
+const bSplit = el("div", "splitter-b");
+
+main.append(branchesPane, bSplit, listPane, vSplit, detailsPane);
 app.append(toolbar, main);
 
 function applyLayout(): void {
@@ -255,9 +277,11 @@ function applyLayout(): void {
     detailsPane.style.flexBasis = `${persist.detailsRatio * 100}%`;
   } else {
     detailsPane.style.flexBasis = "";
-    const max = Math.max(200, main.clientWidth - 280);
+    const branchesW = branchesOn() ? persist.branchesWidth + 4 : 0;
+    const max = Math.max(200, main.clientWidth - 280 - branchesW);
     detailsPane.style.width = `${Math.min(persist.detailsWidth, max)}px`;
   }
+  branchesPane.style.width = `${persist.branchesWidth}px`;
   filesEl.style.flexBasis = `${(1 - persist.infoRatio) * 100}%`;
   infoEl.style.flexBasis = `${persist.infoRatio * 100}%`;
 }
@@ -268,8 +292,11 @@ function updateMode(): void {
   if (!w) return; // 视图被隐藏时宽度是 0，保持原样
   narrow = w < NARROW_W;
   app.classList.toggle("narrow", narrow);
+  app.classList.toggle("branches-on", branchesOn());
   applyLayout();
 }
+
+const branchesOn = (): boolean => !narrow && persist.branchesOpen;
 
 function updateListMode(): void {
   const w = listPane.clientWidth;
@@ -296,6 +323,173 @@ filtersBtn.addEventListener("click", () => {
   applyFiltersOpen();
 });
 
+branchesBtn.classList.toggle("on", persist.branchesOpen);
+branchesBtn.addEventListener("click", () => {
+  persist.branchesOpen = !persist.branchesOpen;
+  branchesBtn.classList.toggle("on", persist.branchesOpen);
+  savePersist();
+  updateMode();
+});
+
+// ================================================================ 分支树
+
+interface BNode {
+  /** 折叠状态的键：local、local/feat、remote/origin … */
+  key: string;
+  label: string;
+  kind: "all" | "head" | "group" | "folder" | "ref";
+  /** 点了之后设成 query.branch */
+  value?: string;
+  ref?: Ref;
+  children?: BNode[];
+}
+
+let branchNodes: BNode[] = [];
+
+function buildBranchTree(): BNode[] {
+  const refs = repo?.refs ?? [];
+  const out: BNode[] = [
+    { key: "all", label: "所有分支", kind: "all", value: BRANCH_ALL },
+    { key: "head", label: "HEAD（当前分支）", kind: "head", value: BRANCH_HEAD },
+  ];
+  const insert = (group: BNode, ref: Ref): void => {
+    const parts = ref.name.split("/");
+    let node = group;
+    let key = group.key;
+    for (const part of parts.slice(0, -1)) {
+      key += "/" + part;
+      let child = node.children!.find((c) => c.kind === "folder" && c.label === part);
+      if (!child) {
+        child = { key, label: part, kind: "folder", children: [] };
+        node.children!.push(child);
+      }
+      node = child;
+    }
+    node.children!.push({ key: `ref:${ref.full}`, label: parts[parts.length - 1], kind: "ref", value: ref.full, ref });
+  };
+  const groups: [Ref["type"], string, string][] = [
+    ["head", "local", "本地"],
+    ["remote", "remote", "远程"],
+    ["tag", "tags", "标签"],
+  ];
+  for (const [type, key, label] of groups) {
+    const group: BNode = { key, label, kind: "group", children: [] };
+    for (const r of refs) if (r.type === type) insert(group, r);
+    if (!group.children!.length) continue;
+    sortBranches(group);
+    out.push(group);
+  }
+  return out;
+}
+
+/** 默认分支（加星的）、当前分支排最前，然后是文件夹，再是其他分支 */
+function sortBranches(n: BNode): void {
+  const rank = (c: BNode): number =>
+    c.ref?.isDefault ? 0 : c.ref?.type === "head" && c.ref.name === repo?.headBranch ? 1 : c.kind === "folder" ? 2 : 3;
+  n.children!.sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  for (const c of n.children!) if (c.children) sortBranches(c);
+}
+
+const countRefs = (n: BNode): number => (n.ref ? 1 : (n.children ?? []).reduce((s, c) => s + countRefs(c), 0));
+
+function branchIcon(n: BNode): SVGSVGElement {
+  const svg = svgEl("svg", { class: "b-icon", width: 14, height: 14, viewBox: "0 0 16 16" });
+  const add = (tag: "path" | "circle", attrs: Record<string, string | number>): void => {
+    svg.appendChild(svgEl(tag, attrs));
+  };
+  if (n.ref?.isDefault) {
+    svg.classList.add("star");
+    add("path", { d: "M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" });
+  } else if (n.kind === "folder" || n.kind === "group") {
+    add("path", { d: "M1.5 4.5v8.5h13V6h-6.6L6.4 4.5z" });
+  } else if (n.ref?.type === "tag") {
+    add("path", { d: "M2 2h5.6l6.4 6.4-5.6 5.6L2 7.6z" });
+    add("circle", { cx: 5, cy: 5, r: 1 });
+  } else if (n.kind === "all") {
+    add("path", { d: "M2.5 4h11M2.5 8h11M2.5 12h11" });
+  } else {
+    add("circle", { cx: 4.5, cy: 3.5, r: 1.6 });
+    add("circle", { cx: 4.5, cy: 12.5, r: 1.6 });
+    add("circle", { cx: 11.5, cy: 5.5, r: 1.6 });
+    add("path", { d: "M4.5 5.1v5.8M11.5 7.1c0 2.6-3.6 2.8-5.6 4.1" });
+  }
+  return svg;
+}
+
+function renderBranches(): void {
+  const keepScroll = branchTree.scrollTop;
+  branchTree.textContent = "";
+  const filter = branchSearch.value.trim().toLowerCase();
+  const collapsed = new Set(persist.collapsedBranches);
+  const hit = (n: BNode): boolean => (n.ref ? n.ref.name.toLowerCase().includes(filter) : (n.children ?? []).some(hit));
+  const walk = (nodes: BNode[], depth: number): void => {
+    for (const n of nodes) {
+      if (filter && (n.kind === "all" || n.kind === "head" || !hit(n))) continue;
+      const open = filter ? true : !collapsed.has(n.key);
+      const row = el("div", `b-row b-${n.kind}`);
+      row.style.paddingLeft = `${4 + depth * 14}px`;
+      row.dataset.key = n.key;
+      if (n.value) row.dataset.value = n.value;
+      row.append(el("span", "twisty", n.children ? (open ? "▾" : "▸") : ""), branchIcon(n), el("span", "b-name", n.label));
+      if (n.kind === "head") row.appendChild(el("span", "b-dim", repo?.headBranch ?? "游离"));
+      if (n.kind === "group") row.appendChild(el("span", "b-dim", String(countRefs(n))));
+      const t = n.ref?.track;
+      let tip = n.ref ? n.ref.name : n.label;
+      if (t) {
+        tip += `\n上游：${t.upstream}`;
+        if (t.gone) {
+          row.appendChild(el("span", "b-gone", "上游已删除"));
+          tip += "（已删除）";
+        }
+        if (t.behind) {
+          const b = el("span", "b-in", `↙${t.behind}`);
+          row.appendChild(b);
+          tip += `\n落后 ${t.behind} 个提交（可以拉取）`;
+        }
+        if (t.ahead) {
+          row.appendChild(el("span", "b-out", `↗${t.ahead}`));
+          tip += `\n领先 ${t.ahead} 个提交（还没推送）`;
+        }
+      }
+      if (n.ref?.isDefault) tip += "\n远程默认分支";
+      if (n.ref?.type === "head" && n.ref.name === repo?.headBranch) {
+        row.classList.add("current");
+        tip += "\n当前分支";
+      }
+      row.title = tip;
+      if (n.value !== undefined && n.value === query.branch) row.classList.add("selected");
+      branchTree.appendChild(row);
+      if (n.children && open) walk(n.children, depth + 1);
+    }
+  };
+  walk(branchNodes, 0);
+  if (!branchTree.childElementCount) branchTree.appendChild(el("div", "placeholder", filter ? "没有匹配的分支" : "没有分支"));
+  branchTree.scrollTop = keepScroll;
+}
+
+function toggleBranchGroup(key: string): void {
+  const set = new Set(persist.collapsedBranches);
+  if (set.has(key)) set.delete(key);
+  else set.add(key);
+  persist.collapsedBranches = [...set];
+  savePersist();
+  renderBranches();
+}
+
+branchTree.addEventListener("click", (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>(".b-row");
+  if (!row) return;
+  if (row.dataset.value !== undefined) applyQuery({ ...query, branch: row.dataset.value });
+  else if (!branchSearch.value.trim()) toggleBranchGroup(row.dataset.key!);
+});
+branchSearch.addEventListener("input", renderBranches);
+branchSearch.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    branchSearch.value = "";
+    renderBranches();
+  }
+});
+
 // ================================================================ 过滤栏
 
 function syncToolbar(): void {
@@ -310,6 +504,7 @@ function syncToolbar(): void {
   authorField.classList.toggle("active", !!query.author);
   sinceField.classList.toggle("active", !!query.since);
   pathField.classList.toggle("active", !!query.path);
+  for (const r of branchTree.querySelectorAll<HTMLElement>(".b-row")) r.classList.toggle("selected", r.dataset.value === query.branch);
 }
 
 function applyQuery(q: LogQuery): void {
@@ -361,6 +556,8 @@ function fillRepoAndBranches(): void {
     else refsByHash.set(r.hash, [r]);
   }
   if (repo?.userName) addAuthors([repo.userName]);
+  branchNodes = buildBranchTree();
+  renderBranches();
 }
 
 function addAuthors(names: string[]): void {
@@ -989,6 +1186,18 @@ function drag(handle: HTMLElement, onMove: (dx: number, dy: number) => void, cur
 }
 
 {
+  // 分支树和列表之间的分隔条
+  let startBW = 0;
+  bSplit.addEventListener("mousedown", () => (startBW = persist.branchesWidth));
+  drag(
+    bSplit,
+    (dx) => {
+      persist.branchesWidth = Math.round(Math.min(520, Math.max(140, startBW + dx)));
+      applyLayout();
+    },
+    () => "col-resize",
+  );
+
   // 列表和详情之间的分隔条：左右排布时调宽度，上下排布时调高度比例
   let startW = 0;
   let startDetailsRatio = 0;
@@ -1108,6 +1317,15 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "toggleFilters":
       filtersBtn.click();
       break;
+    case "clickBranch": {
+      const row = [...branchTree.querySelectorAll<HTMLElement>(".b-row")].find((r) => (r.dataset.value ?? r.dataset.key) === arg);
+      row?.click();
+      break;
+    }
+    case "searchBranch":
+      branchSearch.value = arg as string;
+      renderBranches();
+      break;
   }
   await new Promise((r) => setTimeout(r, 30));
   await idle();
@@ -1121,6 +1339,12 @@ function report(): unknown {
   const detailsBox = detailsPane.getBoundingClientRect();
   const firstRow = rows[0]?.[1];
   return {
+    branches: {
+      visible: shown(branchesPane),
+      rows: [...branchTree.querySelectorAll<HTMLElement>(".b-row")].map((r) => r.innerText.replace(/\s+/g, " ").trim()),
+      selected: branchTree.querySelector<HTMLElement>(".b-row.selected")?.innerText.replace(/\s+/g, " ").trim() ?? null,
+      current: branchTree.querySelector<HTMLElement>(".b-row.current")?.innerText.replace(/\s+/g, " ").trim() ?? null,
+    },
     layout: {
       width: app.clientWidth,
       narrow,

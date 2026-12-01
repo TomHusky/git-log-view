@@ -34,12 +34,13 @@ const extensionConfig = {
 
 /** webview（浏览器 / IIFE）。 */
 const webviewConfig = {
-  entryPoints: ["src/webview/main.ts"],
+  // Git Log 面板 -> dist/webview.js；左侧提交信息框 -> dist/commit.js
+  entryPoints: { webview: "src/webview/main.ts", commit: "src/webview/commit.ts" },
   bundle: true,
   format: "iife",
   platform: "browser",
   target: "es2020",
-  outfile: "dist/webview.js",
+  outdir: "dist",
   sourcemap: !production,
   minify: production,
   plugins: [logPlugin],

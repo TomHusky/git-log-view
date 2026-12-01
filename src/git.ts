@@ -1,6 +1,8 @@
 // 调 git 命令行并解析输出。不依赖 vscode，单元测试可以直接用。
 
 import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
   BRANCH_ALL,
@@ -12,6 +14,8 @@ import {
   type LogPage,
   type LogQuery,
   type Ref,
+  type WorkingChange,
+  type WorkingStatus,
 } from "./shared/protocol";
 
 let gitPath = "git";
@@ -38,31 +42,53 @@ const BASE_ARGS = [
   "-c", "color.ui=false",
 ];
 
-export function gitBuffer(cwd: string, args: string[]): Promise<Buffer> {
+export interface GitOptions {
+  /** 写到 git 的 stdin */
+  input?: string;
+  env?: Record<string, string>;
+  /** 超时（毫秒）后结束进程，用于可能卡住的网络操作 */
+  timeoutMs?: number;
+}
+
+export function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(gitPath, [...BASE_ARGS, ...args], {
       cwd,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C", ...opts.env },
       windowsHide: true,
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
+    let timedOut = false;
+    const timer = opts.timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          child.kill();
+        }, opts.timeoutMs)
+      : undefined;
     child.stdout.on("data", (d: Buffer) => out.push(d));
     child.stderr.on("data", (d: Buffer) => err.push(d));
-    child.on("error", (e) => reject(new GitError(`无法运行 git：${e.message}`, "", null)));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new GitError(`无法运行 git：${e.message}`, "", null));
+    });
     child.on("close", (code) => {
-      if (code === 0) {
+      clearTimeout(timer);
+      if (code === 0 && !timedOut) {
         resolve(Buffer.concat(out));
       } else {
         const stderr = Buffer.concat(err).toString("utf8").trim();
-        reject(new GitError(stderr || `git ${args[0]} 退出码 ${code}`, stderr, code));
+        const msg = timedOut ? `git ${args[0]} 超时（${Math.round(opts.timeoutMs! / 1000)} 秒）` : stderr || `git ${args[0]} 退出码 ${code}`;
+        reject(new GitError(msg, stderr, code));
       }
     });
+    if (opts.input !== undefined) child.stdin.end(opts.input);
+    else child.stdin.end();
   });
 }
 
-export async function git(cwd: string, args: string[]): Promise<string> {
-  return (await gitBuffer(cwd, args)).toString("utf8");
+export async function git(cwd: string, args: string[], opts?: GitOptions): Promise<string> {
+  return (await gitBuffer(cwd, args, opts)).toString("utf8");
 }
 
 /** 失败时返回 null（用于「可能不存在」的查询）。 */
@@ -92,7 +118,7 @@ export async function gitDirs(root: string): Promise<{ gitDir: string; commonDir
 export async function getRefs(root: string): Promise<Ref[]> {
   const out = await git(root, [
     "for-each-ref",
-    "--format=%(objectname)%1f%(*objectname)%1f%(refname)",
+    "--format=%(objectname)%1f%(*objectname)%1f%(refname)%1f%(symref)%1f%(upstream:short)%1f%(upstream:track,nobracket)",
     "refs/heads",
     "refs/remotes",
     "refs/tags",
@@ -100,11 +126,22 @@ export async function getRefs(root: string): Promise<Ref[]> {
   return parseRefs(out);
 }
 
+/** 解析 `%(upstream:track,nobracket)`：「ahead 1, behind 29」「gone」或空。 */
+export function parseTrack(s: string): { ahead: number; behind: number; gone: boolean } {
+  return {
+    ahead: Number(/ahead (\d+)/.exec(s)?.[1] ?? 0),
+    behind: Number(/behind (\d+)/.exec(s)?.[1] ?? 0),
+    gone: s.trim() === "gone",
+  };
+}
+
 export function parseRefs(out: string): Ref[] {
   const refs: Ref[] = [];
+  /** origin/HEAD 这类指针指向的远程分支短名：origin/main */
+  const remoteDefaults = new Set<string>();
   for (const line of out.split("\n")) {
     if (!line) continue;
-    const [obj, peeled, full] = line.split("\x1f");
+    const [obj, peeled, full, symref = "", upstream = "", track = ""] = line.split("\x1f");
     let type: Ref["type"];
     let name: string;
     if (full.startsWith("refs/heads/")) {
@@ -112,7 +149,11 @@ export function parseRefs(out: string): Ref[] {
       name = full.slice("refs/heads/".length);
     } else if (full.startsWith("refs/remotes/")) {
       name = full.slice("refs/remotes/".length);
-      if (name.endsWith("/HEAD")) continue; // origin/HEAD 只是个指针，IDEA 也不显示
+      if (name.endsWith("/HEAD")) {
+        // origin/HEAD 只是个指针，IDEA 也不显示；记下它指向谁，用来标默认分支
+        if (symref.startsWith("refs/remotes/")) remoteDefaults.add(symref.slice("refs/remotes/".length));
+        continue;
+      }
       type = "remote";
     } else if (full.startsWith("refs/tags/")) {
       type = "tag";
@@ -120,7 +161,14 @@ export function parseRefs(out: string): Ref[] {
     } else {
       continue;
     }
-    refs.push({ name, full, type, hash: peeled || obj });
+    const ref: Ref = { name, full, type, hash: peeled || obj };
+    if (type === "head" && upstream) ref.track = { upstream, ...parseTrack(track) };
+    refs.push(ref);
+  }
+  for (const r of refs) {
+    if (r.type !== "head") continue;
+    const up = r.track?.upstream;
+    if ((up && remoteDefaults.has(up)) || [...remoteDefaults].some((d) => d.slice(d.indexOf("/") + 1) === r.name)) r.isDefault = true;
   }
   return refs;
 }
@@ -288,4 +336,175 @@ export async function readBlob(root: string, ref: string, relPath: string): Prom
   } catch {
     return new Uint8Array(0);
   }
+}
+
+// ---------------------------------------------------------------- 未提交的改动
+
+const CONFLICT_CODES = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+
+/**
+ * 解析 `git status --porcelain=v1 -z`。暂存区和工作区的状态合并成一个（IDEA 的提交视图也不区分暂存与否），
+ * 重命名的记录是「新路径\0旧路径\0」。
+ */
+export function parseStatus(out: string): WorkingChange[] {
+  const parts = out.split("\0");
+  const changes: WorkingChange[] = [];
+  let i = 0;
+  while (i < parts.length) {
+    const rec = parts[i++];
+    if (rec.length < 4) continue;
+    const xy = rec.slice(0, 2);
+    const p = rec.slice(3);
+    const x = xy[0];
+    const y = xy[1];
+    if (xy === "!!") continue;
+    let status: WorkingStatus;
+    let oldPath: string | undefined;
+    if (xy === "??") status = "?";
+    else if (CONFLICT_CODES.has(xy)) status = "U";
+    else if (x === "R" || x === "C") {
+      oldPath = parts[i++];
+      // 复制（C）的原文件还在，当成新增
+      status = x === "R" ? "R" : "A";
+      if (x === "C") oldPath = undefined;
+    } else if (x === "D" || y === "D") status = "D";
+    else if (x === "A") status = "A";
+    else if (x === "T" || y === "T") status = "T";
+    else status = "M";
+    changes.push(oldPath ? { path: p, oldPath, status } : { path: p, status });
+  }
+  return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+export async function getStatus(root: string): Promise<WorkingChange[]> {
+  return parseStatus(await git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]));
+}
+
+/** 路径按字面处理（文件名里的 * ? [ : 不当通配符） */
+const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
+
+/** 某个改动涉及的路径：重命名要同时带上新旧两个路径，否则提交后旧文件还在 */
+export function changePaths(c: WorkingChange): string[] {
+  return c.oldPath ? [c.path, c.oldPath] : [c.path];
+}
+
+export async function lastCommitMessage(root: string): Promise<string> {
+  try {
+    return (await git(root, ["log", "-1", "--format=%B", "HEAD", "--"])).replace(/\s+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 只提交勾选的改动（IDEA 的语义）：提交的是这些文件在工作区里的内容，没勾选的文件不受影响，
+ * 即使它们已经暂存了也不会被带进这次提交（git commit --only）。
+ * 勾选了未跟踪的文件时先 git add。amend 且没有勾选文件时只改提交信息。
+ */
+export async function commitChanges(
+  root: string,
+  opts: { message: string; changes: WorkingChange[]; amend: boolean },
+): Promise<string> {
+  const untracked = opts.changes.filter((c) => c.status === "?").map((c) => c.path);
+  const paths = [...new Set(opts.changes.flatMap(changePaths))];
+  if (!paths.length && !opts.amend) throw new GitError("没有勾选要提交的文件", "", null);
+  if (!opts.message.trim()) throw new GitError("提交信息不能为空", "", null);
+
+  // 合并进行中：git 不允许只提交部分文件（partial commit），勾选的文件（含解决完的冲突）加进暂存区后整体提交成合并提交
+  const merging = !!(await gitOrNull(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]))?.trim();
+  if (merging) {
+    if (opts.amend) throw new GitError("正在合并，不能修订上次提交", "", null);
+    for (const c of opts.changes.filter((x) => x.status === "U")) {
+      let text = "";
+      try {
+        text = fs.readFileSync(path.join(root, c.path), "utf8");
+      } catch {
+        continue; // 冲突里被删掉的一方
+      }
+      if (/^<{7}( |$)/m.test(text) && /^>{7}( |$)/m.test(text)) throw new GitError(`${c.path} 里还有冲突标记，请先解决`, "", null);
+    }
+  }
+
+  if (untracked.length && !merging) {
+    await git(root, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: untracked.join("\0"), env: LITERAL });
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "git-log-view-"));
+  const msgFile = path.join(dir, "COMMIT_MSG");
+  try {
+    fs.writeFileSync(msgFile, opts.message);
+    if (merging) {
+      if (paths.length) {
+        await git(root, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths.join("\0"), env: LITERAL });
+      }
+      await git(root, ["commit", "--cleanup=whitespace", "-F", msgFile]);
+      return (await git(root, ["rev-parse", "HEAD"])).trim();
+    }
+    // 用 -F 文件而不是 -m：多行、以 - 开头的信息都原样保留；cleanup=whitespace 不会吃掉 # 开头的行
+    const args = ["commit", "--only", "--cleanup=whitespace", "-F", msgFile];
+    if (opts.amend) args.push("--amend");
+    if (paths.length) {
+      args.push("--pathspec-from-file=-", "--pathspec-file-nul");
+      await git(root, args, { input: paths.join("\0"), env: LITERAL });
+    } else {
+      await git(root, args);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return (await git(root, ["rev-parse", "HEAD"])).trim();
+}
+
+/**
+ * 回滚到 HEAD 的版本。新增的文件只取消跟踪、留在磁盘上（不删用户的文件）；
+ * 重命名的：旧文件恢复，新文件取消跟踪。未跟踪和冲突的文件不处理。
+ */
+export async function rollbackChanges(root: string, changes: WorkingChange[]): Promise<void> {
+  const untrack: string[] = [];
+  const restore: string[] = [];
+  for (const c of changes) {
+    if (c.status === "A") untrack.push(c.path);
+    else if (c.status === "R") {
+      untrack.push(c.path);
+      restore.push(c.oldPath!);
+    } else if (c.status === "M" || c.status === "D" || c.status === "T") restore.push(c.path);
+  }
+  if (untrack.length) {
+    await git(root, ["rm", "--cached", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+      input: untrack.join("\0"),
+      env: LITERAL,
+    });
+  }
+  if (restore.length) {
+    await git(root, ["restore", "--source=HEAD", "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+      input: restore.join("\0"),
+      env: LITERAL,
+    });
+  }
+}
+
+export interface PushTarget {
+  branch: string;
+  /** 已有上游：origin/main；没有时为 null */
+  upstream: string | null;
+  /** 没有上游时建议推到的远程 */
+  remote: string | null;
+  /** 待推送的提交数（没有上游时是相对远程默认分支估算不了，为 null） */
+  ahead: number | null;
+}
+
+export async function pushTarget(root: string): Promise<PushTarget | null> {
+  const { branch } = await getHead(root);
+  if (!branch) return null;
+  const upstream = (await gitOrNull(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]))?.trim() || null;
+  const remotes = ((await gitOrNull(root, ["remote"])) ?? "").split("\n").filter(Boolean);
+  const remote = upstream ? upstream.slice(0, upstream.indexOf("/")) : remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
+  let ahead: number | null = null;
+  if (upstream) ahead = Number((await gitOrNull(root, ["rev-list", "--count", "@{u}..HEAD"]))?.trim() ?? 0);
+  return { branch, upstream, remote, ahead };
+}
+
+/** 推送当前分支；没有上游时推到 remote 的同名分支并设为上游。 */
+export async function pushBranch(root: string, target: PushTarget): Promise<void> {
+  const args = target.upstream ? ["push"] : ["push", "-u", target.remote!, target.branch];
+  await git(root, args, { timeoutMs: 180000 });
 }

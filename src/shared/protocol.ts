@@ -23,6 +23,10 @@ export interface Ref {
   type: RefType;
   /** 指向的提交（附注标签已解引用到提交） */
   hash: string;
+  /** 本地分支的上游及领先 / 落后的提交数（没有上游时没有这个字段） */
+  track?: { upstream: string; ahead: number; behind: number; gone: boolean };
+  /** 远程默认分支（origin/HEAD 指向的）对应的本地分支，分支树里加星 */
+  isDefault?: boolean;
 }
 
 export interface RepoInfo {
@@ -108,3 +112,38 @@ export type ToWebview =
   | { type: "details"; reqId: number; details?: CommitDetails; error?: string }
   | { type: "setFilter"; query: Partial<LogQuery> }
   | { type: "test"; action: string; arg?: unknown };
+
+// ---------------------------------------------------------------- 未提交的改动（左侧「提交」视图）
+
+/** 合并了暂存区和工作区之后的状态（和 IDEA 一样不区分暂存与否）：? = 未跟踪，U = 冲突 */
+export type WorkingStatus = "A" | "M" | "D" | "R" | "T" | "U" | "?";
+
+export interface WorkingChange {
+  path: string;
+  /** 重命名前的路径 */
+  oldPath?: string;
+  status: WorkingStatus;
+}
+
+/** 提交信息 webview -> 扩展 */
+export type CommitToHost =
+  | { type: "ready" }
+  | { type: "commit"; message: string; amend: boolean; push: boolean }
+  | { type: "amendToggled"; on: boolean; message: string };
+
+export interface CommitViewState {
+  /** 勾选了几个文件 / 一共几个改动 */
+  checked: number;
+  total: number;
+  /** 正在提交 / 推送 */
+  busy: boolean;
+  /** 没有仓库时为空 */
+  hasRepo: boolean;
+}
+
+/** 扩展 -> 提交信息 webview */
+export type CommitToWebview =
+  | { type: "state"; state: CommitViewState }
+  | { type: "setMessage"; message: string }
+  | { type: "committed" }
+  | { type: "focus" };
