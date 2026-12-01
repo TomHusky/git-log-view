@@ -6,12 +6,21 @@
   --muted: var(--vscode-descriptionForeground);
   --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
 
-  /* 文件名颜色：和 IDEA 一样修改是蓝色、新增绿色、未跟踪橙褐、删除灰色、冲突红色 */
-  --c-modified: var(--vscode-charts-blue, #589df6);
-  --c-added: var(--vscode-gitDecoration-addedResourceForeground, #62b543);
-  --c-untracked: var(--vscode-charts-orange, #d98b4e);
-  --c-deleted: var(--vscode-disabledForeground, #8a8f98);
-  --c-conflict: var(--vscode-charts-red, #f14c4c);
+  /* 文件名颜色：IDEA 的做法——修改蓝、新增绿、未跟踪橙褐、删除灰、冲突红，但压低亮度和饱和度，不刺眼 */
+  --c-modified: #6f93c4;
+  --c-added: #6b9a5e;
+  --c-untracked: #b08560;
+  --c-deleted: #7c8189;
+  --c-conflict: #c0605c;
+}
+
+/* 浅色主题：颜色要深一些才看得清 */
+body.vscode-light {
+  --c-modified: #3d6aa8;
+  --c-added: #3f7a35;
+  --c-untracked: #98642f;
+  --c-deleted: #8a8f98;
+  --c-conflict: #b03a36;
 }
 
 * {
@@ -299,6 +308,12 @@ body {
 .fi svg {
   width: 16px;
   height: 16px;
+  /* 压低饱和度和亮度：Material 图标原样放在深色背景上太亮 */
+  filter: saturate(0.55) brightness(0.88);
+}
+
+body.vscode-light .fi svg {
+  filter: saturate(0.75) brightness(0.92);
 }
 
 /* ------------------------------------------------------------ 分隔条 */

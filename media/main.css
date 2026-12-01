@@ -16,15 +16,21 @@
   --ref-tag: var(--vscode-charts-yellow, #cca700);
   --ref-current: var(--vscode-gitDecoration-addedResourceForeground, #81b88b);
 
-  /* 文件名颜色：和 IDEA 一样修改蓝、新增绿、删除灰（和左侧「提交」视图一致） */
-  --c-modified: var(--vscode-charts-blue, #589df6);
-  --c-added: var(--vscode-gitDecoration-addedResourceForeground, #62b543);
-  --c-deleted: var(--vscode-disabledForeground, #8a8f98);
+  /* 文件名颜色：IDEA 的做法——修改蓝、新增绿、删除灰，压低亮度和饱和度（和左侧「提交」视图一致） */
+  --c-modified: #6f93c4;
+  --c-added: #6b9a5e;
+  --c-deleted: #7c8189;
 
   --row-h: 22px;
   --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
   --muted: var(--vscode-descriptionForeground);
   --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
+}
+
+body.vscode-light {
+  --c-modified: #3d6aa8;
+  --c-added: #3f7a35;
+  --c-deleted: #8a8f98;
 }
 
 * {
@@ -801,6 +807,11 @@ svg.graph .plain {
 .fi svg {
   width: 16px;
   height: 16px;
+  filter: saturate(0.55) brightness(0.88);
+}
+
+body.vscode-light .fi svg {
+  filter: saturate(0.75) brightness(0.92);
 }
 
 .dirname {
