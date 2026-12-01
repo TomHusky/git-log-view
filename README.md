@@ -75,11 +75,28 @@ IDEA 风格的 Git，分两块：
 - **发版要点**：每次改完 `npm run package`，把新的 `release/git-log-view.vsix` 和 `package.json` 里的版本号一起提交推送，别人才能检测到。
 - **设置**（机器级，工作区不能覆盖）：`gitLogView.update.enabled`（默认开）、`gitLogView.update.repository`、`gitLogView.update.branch`。
 
-## 使用
+## 安装
+
+### 让 AI 一键安装（只要给它 GitHub 地址）
+
+对 Claude Code / Cursor 等 AI 助手说：
+
+> 帮我安装这个 VS Code 插件：https://github.com/TomHusky/git-log-view
+
+AI 会读仓库根目录的 `AGENTS.md`（里面写好了步骤）：浅克隆仓库 → 运行 `install.sh`（Windows 是 `install.ps1`）→ 提示你重新加载窗口。仓库是私有的，克隆走你本机已有的 SSH 密钥 / 凭据，不需要给 AI 任何令牌。
+
+### 自己装
 
 ```bash
+git clone --depth 1 git@github.com:TomHusky/git-log-view.git && ./git-log-view/install.sh
+# 或者已经有安装包：
 code --install-extension release/git-log-view.vsix
 ```
+
+`install.sh` 会自动找 `code` / `cursor` / `codium`（含 macOS 应用包里的命令行），找不到时用 `EDITOR_CLI=/path/to/code ./install.sh` 指定。
+
+## 使用
+
 
 装好后底部面板里多一个「Git Log」标签，左侧活动栏多一个「提交」图标。命令面板运行「Git Log: 打开 Git Log」也能打开。
 

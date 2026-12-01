@@ -11,3 +11,6 @@ node_modules/**
 esbuild.js
 tsconfig.json
 .gitignore
+install.sh
+install.ps1
+AGENTS.md
