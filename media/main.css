@@ -128,8 +128,8 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
-  padding: 4px 8px 4px 6px;
+  gap: 4px 8px;
+  padding: 8px 12px 8px 10px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }
@@ -139,7 +139,7 @@ body {
 }
 
 input[type="text"] {
-  height: 24px;
+  height: 28px;
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, transparent);
@@ -166,7 +166,7 @@ input::placeholder {
 
 .search-box > .icon {
   position: absolute;
-  left: 7px;
+  left: 10px;
   width: 14px;
   height: 14px;
   color: var(--muted);
@@ -174,12 +174,12 @@ input::placeholder {
 }
 
 .search-box > input {
-  padding-left: 26px;
+  padding-left: 30px;
 }
 
 input.search {
-  width: 220px;
-  margin-right: 6px;
+  width: 260px;
+  margin-right: 8px;
 }
 
 /* 其余过滤项做成扁平的「标签 + 值」，悬停才有底色（IDEA 的 Branch: / User / Date / Paths） */
@@ -187,9 +187,9 @@ input.search {
   position: relative;
   display: inline-flex;
   align-items: center;
-  height: 24px;
-  padding: 0 0 0 6px;
-  border-radius: 4px;
+  height: 28px;
+  padding: 0 0 0 10px;
+  border-radius: 5px;
   color: var(--muted);
 }
 
@@ -208,7 +208,7 @@ input.search {
 }
 
 .field > input[type="text"] {
-  height: 22px;
+  height: 26px;
   color: var(--vscode-foreground);
   background: transparent;
   border-color: transparent;
@@ -230,10 +230,10 @@ input.search {
 .dd {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
-  max-width: 260px;
-  padding: 0 4px 0 6px;
+  gap: 5px;
+  height: 28px;
+  max-width: 280px;
+  padding: 0 8px 0 10px;
   color: var(--vscode-foreground);
   background: transparent;
   border: 1px solid transparent;
@@ -302,11 +302,11 @@ input.search {
 
 
 input.author {
-  width: 84px;
+  width: 100px;
 }
 
 input.path {
-  width: 130px;
+  width: 150px;
 }
 
 .follow {
@@ -323,8 +323,8 @@ button[hidden] {
 }
 
 button {
-  height: 24px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 12px;
   font: inherit;
   color: var(--vscode-button-secondaryForeground);
   background: var(--vscode-button-secondaryBackground);
@@ -350,7 +350,7 @@ button.clear:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  width: 30px;
   padding: 0;
   color: var(--vscode-icon-foreground, var(--vscode-foreground));
   background: transparent;
