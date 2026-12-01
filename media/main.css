@@ -186,6 +186,102 @@ button:hover {
   background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
 }
 
+/* ------------------------------------------------------------ 窄视图（侧栏）：上下排布 */
+
+.filters-toggle {
+  display: none;
+}
+
+.narrow .toolbar {
+  gap: 4px 6px;
+  padding: 4px 6px;
+}
+
+.narrow .field-label,
+.narrow .toolbar .spacer {
+  display: none;
+}
+
+.narrow input.search {
+  flex: 1 1 80px;
+  width: auto;
+  min-width: 0;
+}
+
+.narrow .field {
+  flex: 1 1 40%;
+  min-width: 0;
+}
+
+.narrow .field > input,
+.narrow .field > select {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.narrow .f-branch {
+  flex: 0 1 40%;
+}
+
+.narrow .f-path {
+  flex: 1 1 55%;
+}
+
+.narrow .filters-toggle {
+  display: inline-block;
+  flex: none;
+  padding: 0 6px;
+}
+
+.narrow .filters-toggle.on {
+  color: var(--vscode-inputOption-activeForeground, inherit);
+  background: var(--vscode-inputOption-activeBackground, var(--vscode-button-secondaryHoverBackground));
+  outline: 1px solid var(--vscode-inputOption-activeBorder, transparent);
+  outline-offset: -1px;
+}
+
+/* 收起时只藏没设值的过滤项，设了值的一直看得见 */
+.narrow:not(.filters-open) .secondary:not(.active) {
+  display: none;
+}
+
+.narrow select.repo {
+  order: -1;
+  flex: 1 1 100%;
+  max-width: none;
+}
+
+.narrow .main {
+  flex-direction: column;
+}
+
+.narrow .list-pane {
+  min-width: 0;
+  min-height: 80px;
+}
+
+.narrow .details-pane {
+  width: auto;
+  min-width: 0;
+  min-height: 100px;
+  border-left: none;
+  border-top: 1px solid var(--border);
+}
+
+.narrow .splitter-v {
+  width: auto;
+  height: 4px;
+  margin: 0 0 -4px 0;
+  cursor: row-resize;
+}
+
+.narrow .files-header select {
+  min-width: 0;
+  max-width: 70%;
+}
+
 /* ------------------------------------------------------------ 提交列表 */
 
 .list-header,
@@ -232,6 +328,37 @@ button:hover {
 .row .c-author,
 .row .c-date {
   color: var(--muted);
+}
+
+.c-date .d-short {
+  display: none;
+}
+
+/* 列表窄：去掉作者列，日期用短格式；再窄连日期也不要 */
+.compact .c-author {
+  display: none;
+}
+
+.compact .c-date {
+  width: 78px;
+  padding-left: 6px;
+  text-align: right;
+}
+
+.compact .c-date .d-long {
+  display: none;
+}
+
+.compact .c-date .d-short {
+  display: inline;
+}
+
+.tiny .c-date {
+  display: none;
+}
+
+.compact .ref {
+  max-width: 110px;
 }
 
 .list-scroll {

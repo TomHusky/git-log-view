@@ -2,7 +2,7 @@
   "name": "git-log-view",
   "displayName": "Git Log View",
   "description": "IDEA 风格的 Git 提交记录面板：分支图、过滤、变更文件树、原生 diff、文件历史",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -23,7 +23,7 @@
   "activationEvents": [],
   "contributes": {
     "viewsContainers": {
-      "panel": [
+      "activitybar": [
         {
           "id": "gitLogView",
           "title": "Git Log",
@@ -35,7 +35,7 @@
       "gitLogView": [
         {
           "id": "gitLogView.log",
-          "name": "Log",
+          "name": "Git Log",
           "type": "webview"
         }
       ]

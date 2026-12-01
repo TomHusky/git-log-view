@@ -1,5 +1,7 @@
-// Git Log 面板的 webview 端。布局参考 IDEA 的 Git → Log：
+// Git Log 视图的 webview 端。布局参考 IDEA 的 Git → Log：
 //   顶部过滤栏 | 左：提交列表（分支图 + 提交信息 + 引用标签、作者、日期） | 右：变更文件树 + 提交信息
+// 放在窄的侧栏里时（默认在左侧活动栏）改成上下排布：列表在上、详情在下，作者 / 日期 / 路径过滤收进「筛选」；
+// 拖到底部面板或把侧栏拉宽后自动回到左右排布。
 // 列表是虚拟滚动的（只渲染可见行），滚到底自动加载下一页。
 
 import { GraphBuilder, type GraphRow } from "../shared/graph";
@@ -30,6 +32,12 @@ const LANE_W = 12;
 const OVERSCAN = 10;
 const PALETTE = 8;
 const SVG_NS = "http://www.w3.org/2000/svg";
+/** 视图比这窄（侧栏）：详情放到列表下面 */
+const NARROW_W = 640;
+/** 列表比这窄：不显示作者列，日期用短格式 */
+const COMPACT_W = 520;
+/** 再窄：日期也不显示（悬停提交标题能看到）。默认侧栏约 300px，那时日期还要显示 */
+const TINY_W = 240;
 
 // ================================================================ 小工具
 
@@ -62,6 +70,17 @@ function fmtDate(sec: number): string {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${hm}`;
 }
 
+/** 窄列表用：今天只显示时间，昨天、今年省掉年份 */
+function fmtShortDate(sec: number): string {
+  const d = new Date(sec * 1000);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (d.getTime() >= today) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.getTime() >= today - 86400000) return "昨天";
+  if (d.getFullYear() === now.getFullYear()) return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+}
+
 function fmtFullDate(sec: number): string {
   const d = new Date(sec * 1000);
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -82,10 +101,22 @@ const sameQuery = (a: LogQuery, b: LogQuery): boolean =>
 // ================================================================ 状态
 
 interface Persist {
+  /** 左右排布时详情区宽度（px） */
   detailsWidth: number;
+  /** 详情区里提交信息占的高度比例 */
   infoRatio: number;
+  /** 上下排布时详情区占的高度比例 */
+  detailsRatio: number;
+  /** 上下排布时是否展开作者 / 日期 / 路径过滤 */
+  filtersOpen: boolean;
 }
-const persist: Persist = { detailsWidth: 420, infoRatio: 0.42, ...((vsc.getState() as Partial<Persist> | undefined) ?? {}) };
+const persist: Persist = {
+  detailsWidth: 420,
+  infoRatio: 0.42,
+  detailsRatio: 0.45,
+  filtersOpen: false,
+  ...((vsc.getState() as Partial<Persist> | undefined) ?? {}),
+};
 const savePersist = (): void => vsc.setState(persist);
 
 let repo: RepoState | null = null;
@@ -119,6 +150,7 @@ const collapsedDirs = new Set<string>();
 
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 let reloadKeep = false;
+let narrow = false;
 
 const rowEls = new Map<number, HTMLElement>();
 
@@ -165,19 +197,28 @@ followWrap.title = "单个文件的历史里包含改名之前的提交（git lo
 const clearBtn = el("button", "clear", "清除过滤");
 const repoSel = el("select", "repo");
 repoSel.title = "仓库";
+// 只在上下排布（窄）时出现：展开 / 收起作者、日期、路径过滤
+const filtersBtn = el("button", "filters-toggle");
+filtersBtn.title = "更多过滤条件：作者、日期、路径";
 
-function labeled(label: string, control: HTMLElement): HTMLElement {
-  const w = el("label", "field");
+function labeled(label: string, control: HTMLElement, cls: string): HTMLElement {
+  const w = el("label", `field ${cls}`);
   w.append(el("span", "field-label", label), control);
   return w;
 }
 
+// 窄布局下 secondary 的过滤项默认收起，已经设了值的（active）始终显示
+const authorField = labeled("作者", authorInput, "f-author secondary");
+const sinceField = labeled("日期", sinceSel, "f-since secondary");
+const pathField = labeled("路径", pathInput, "f-path secondary");
+
 toolbar.append(
   searchInput,
-  labeled("分支", branchSel),
-  labeled("作者", authorInput),
-  labeled("日期", sinceSel),
-  labeled("路径", pathInput),
+  labeled("分支", branchSel, "f-branch"),
+  filtersBtn,
+  authorField,
+  sinceField,
+  pathField,
   followWrap,
   clearBtn,
   el("span", "spacer"),
@@ -209,11 +250,51 @@ main.append(listPane, vSplit, detailsPane);
 app.append(toolbar, main);
 
 function applyLayout(): void {
-  detailsPane.style.width = `${persist.detailsWidth}px`;
+  if (narrow) {
+    detailsPane.style.width = "";
+    detailsPane.style.flexBasis = `${persist.detailsRatio * 100}%`;
+  } else {
+    detailsPane.style.flexBasis = "";
+    const max = Math.max(200, main.clientWidth - 280);
+    detailsPane.style.width = `${Math.min(persist.detailsWidth, max)}px`;
+  }
   filesEl.style.flexBasis = `${(1 - persist.infoRatio) * 100}%`;
   infoEl.style.flexBasis = `${persist.infoRatio * 100}%`;
 }
-applyLayout();
+
+/** 按视图宽度切换左右 / 上下排布（侧栏、底部面板、被拖宽拖窄都走这里）。 */
+function updateMode(): void {
+  const w = app.clientWidth;
+  if (!w) return; // 视图被隐藏时宽度是 0，保持原样
+  narrow = w < NARROW_W;
+  app.classList.toggle("narrow", narrow);
+  applyLayout();
+}
+
+function updateListMode(): void {
+  const w = listPane.clientWidth;
+  if (!w) return;
+  listPane.classList.toggle("compact", w < COMPACT_W);
+  listPane.classList.toggle("tiny", w < TINY_W);
+}
+
+function applyFiltersOpen(): void {
+  app.classList.toggle("filters-open", persist.filtersOpen);
+  filtersBtn.classList.toggle("on", persist.filtersOpen);
+  filtersBtn.textContent = persist.filtersOpen ? "筛选 ▴" : "筛选 ▾";
+}
+
+new ResizeObserver(updateMode).observe(app);
+new ResizeObserver(updateListMode).observe(listPane);
+updateMode();
+updateListMode();
+applyFiltersOpen();
+
+filtersBtn.addEventListener("click", () => {
+  persist.filtersOpen = !persist.filtersOpen;
+  savePersist();
+  applyFiltersOpen();
+});
 
 // ================================================================ 过滤栏
 
@@ -226,6 +307,9 @@ function syncToolbar(): void {
   followWrap.hidden = !query.path;
   if ([...branchSel.options].some((o) => o.value === query.branch)) branchSel.value = query.branch;
   clearBtn.hidden = sameQuery(query, defaultQuery());
+  authorField.classList.toggle("active", !!query.author);
+  sinceField.classList.toggle("active", !!query.since);
+  pathField.classList.toggle("active", !!query.path);
 }
 
 function applyQuery(q: LogQuery): void {
@@ -430,6 +514,7 @@ function updateStatus(): void {
     if (!graphOn) text += " · 按作者 / 文本 / 日期过滤或跟踪重命名时不显示分支图";
   }
   statusEl.textContent = text;
+  statusEl.title = text; // 窄的时候会被省略号截掉
   statusEl.classList.toggle("error", !!loadError);
 }
 
@@ -484,7 +569,9 @@ function buildRow(i: number): HTMLElement {
 
   const author = el("div", "c-author", c.author);
   author.title = `${c.author} <${c.email}>`;
-  const date = el("div", "c-date", fmtDate(c.date));
+  // 两种格式都放上，列表宽窄变化时由 CSS 切换，不用重建行
+  const date = el("div", "c-date");
+  date.append(el("span", "d-long", fmtDate(c.date)), el("span", "d-short", fmtShortDate(c.date)));
   date.title = fmtFullDate(c.date);
   row.append(subj, author, date);
   return row;
@@ -881,12 +968,12 @@ function jumpTo(hash: string): void {
 
 // ================================================================ 分隔条
 
-function drag(handle: HTMLElement, onMove: (dx: number, dy: number) => void, cursor: string): void {
+function drag(handle: HTMLElement, onMove: (dx: number, dy: number) => void, cursor: () => string): void {
   handle.addEventListener("mousedown", (e) => {
     e.preventDefault();
     const sx = e.clientX;
     const sy = e.clientY;
-    document.body.style.cursor = cursor;
+    document.body.style.cursor = cursor();
     handle.classList.add("active");
     const move = (ev: MouseEvent): void => onMove(ev.clientX - sx, ev.clientY - sy);
     const up = (): void => {
@@ -902,16 +989,27 @@ function drag(handle: HTMLElement, onMove: (dx: number, dy: number) => void, cur
 }
 
 {
+  // 列表和详情之间的分隔条：左右排布时调宽度，上下排布时调高度比例
   let startW = 0;
-  vSplit.addEventListener("mousedown", () => (startW = detailsPane.getBoundingClientRect().width));
+  let startDetailsRatio = 0;
+  vSplit.addEventListener("mousedown", () => {
+    startW = detailsPane.getBoundingClientRect().width;
+    startDetailsRatio = persist.detailsRatio;
+  });
   drag(
     vSplit,
-    (dx) => {
-      const max = Math.max(200, main.clientWidth - 280);
-      persist.detailsWidth = Math.round(Math.min(max, Math.max(200, startW - dx)));
+    (dx, dy) => {
+      if (narrow) {
+        const h = main.clientHeight;
+        if (h <= 0) return;
+        persist.detailsRatio = Math.min(0.8, Math.max(0.15, startDetailsRatio - dy / h));
+      } else {
+        const max = Math.max(200, main.clientWidth - 280);
+        persist.detailsWidth = Math.round(Math.min(max, Math.max(200, startW - dx)));
+      }
       applyLayout();
     },
-    "col-resize",
+    () => (narrow ? "row-resize" : "col-resize"),
   );
   let startRatio = 0;
   hSplit.addEventListener("mousedown", () => (startRatio = persist.infoRatio));
@@ -923,7 +1021,7 @@ function drag(handle: HTMLElement, onMove: (dx: number, dy: number) => void, cur
       persist.infoRatio = Math.min(0.85, Math.max(0.15, startRatio - dy / h));
       applyLayout();
     },
-    "row-resize",
+    () => "row-resize",
   );
 }
 
@@ -1007,6 +1105,9 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "selectRepo":
       send({ type: "selectRepo", root: arg as string });
       break;
+    case "toggleFilters":
+      filtersBtn.click();
+      break;
   }
   await new Promise((r) => setTimeout(r, 30));
   await idle();
@@ -1015,7 +1116,30 @@ async function runTest(action: string, arg: unknown): Promise<void> {
 
 function report(): unknown {
   const rows = [...rowEls.entries()].sort((a, b) => a[0] - b[0]);
+  const shown = (e: Element | null): boolean => !!e && (e as HTMLElement).getClientRects().length > 0;
+  const listBox = listPane.getBoundingClientRect();
+  const detailsBox = detailsPane.getBoundingClientRect();
+  const firstRow = rows[0]?.[1];
   return {
+    layout: {
+      width: app.clientWidth,
+      narrow,
+      compact: listPane.classList.contains("compact"),
+      tiny: listPane.classList.contains("tiny"),
+      // 详情区在列表下面 / 右边
+      detailsBelow: detailsBox.top >= listBox.bottom - 1 && detailsBox.height > 0,
+      detailsRight: detailsBox.left >= listBox.right - 1 && detailsBox.width > 0,
+      authorColumn: shown(listHeader.querySelector(".c-author")),
+      dateText: firstRow ? ((firstRow.querySelector(".c-date") as HTMLElement | null)?.innerText ?? "") : "",
+      filtersToggle: shown(filtersBtn),
+      authorField: shown(authorField),
+      pathField: shown(pathField),
+      toolbarHeight: toolbar.offsetHeight,
+      // 第一行（搜索框所在行）放下了哪些控件
+      firstLine: [searchInput, branchSel, filtersBtn, authorInput, sinceSel, pathInput]
+        .filter((e) => shown(e) && Math.abs(e.getBoundingClientRect().top - searchInput.getBoundingClientRect().top) < 4)
+        .map((e) => e.className),
+    },
     root: repo?.root ?? null,
     query,
     commitCount: commits.length,

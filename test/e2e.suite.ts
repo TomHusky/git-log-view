@@ -9,6 +9,21 @@ import { BRANCH_ALL, BRANCH_HEAD } from "../src/shared/protocol";
 import { addCommit, type Fixture } from "./fixture";
 
 interface Report {
+  layout: {
+    width: number;
+    narrow: boolean;
+    compact: boolean;
+    tiny: boolean;
+    detailsBelow: boolean;
+    detailsRight: boolean;
+    authorColumn: boolean;
+    dateText: string;
+    filtersToggle: boolean;
+    authorField: boolean;
+    pathField: boolean;
+    toolbarHeight: number;
+    firstLine: string[];
+  };
   root: string | null;
   query: Record<string, unknown>;
   commitCount: number;
@@ -121,10 +136,58 @@ export async function run(): Promise<void> {
   const text = async (uri: vscode.Uri): Promise<string> => (await vscode.workspace.openTextDocument(uri)).getText();
   const hashOf = (subject: string): string => fx.h[subject];
 
+  const SIDEBAR = "workbench.view.extension.gitLogView";
+  const PANEL = "workbench.panel.output";
+  /** 和用户拖动视图一样把它挪到别的容器（会新建 webview） */
+  const moveView = async (destinationId: string): Promise<void> => {
+    await vscode.commands.executeCommand("vscode.moveViews", { viewIds: ["gitLogView.log"], destinationId });
+  };
+  /** 等新 webview 建好并就绪（移动视图会重建 webview），超时时带上事件记录 */
+  const viewReady = async (what: string): Promise<void> => {
+    const t0 = Date.now();
+    for (;;) {
+      const s = api.provider.viewStatus();
+      if (s.ready && s.visible) return;
+      if (Date.now() - t0 > 15000) throw new Error(`${what}：webview 没有就绪 ${JSON.stringify(s)}`);
+      await sleep(100);
+    }
+  };
+
   await vscode.commands.executeCommand("gitLogView.open");
   console.log("\nGit Log View e2e");
 
-  await step("打开面板：加载默认仓库的全部提交、分支图、引用标签、仓库下拉", async () => {
+  await step("左侧活动栏打开：上下排布，过滤栏收起，列表去掉作者列", async () => {
+    const r = await until((x) => x.commitCount === 7 && x.details !== null, "默认仓库加载完");
+    const l = r.layout;
+    assert.ok(l.width > 0 && l.width < 640, `侧栏宽度应小于 640，实际 ${l.width}`);
+    assert.equal(l.narrow, true);
+    assert.equal(l.detailsBelow, true, "详情应在列表下面");
+    assert.equal(l.compact, true);
+    assert.equal(l.authorColumn, false);
+    assert.equal(l.tiny, false, "默认侧栏宽度下应显示日期");
+    assert.match(l.dateText, /^(\d{2}:\d{2}|昨天|\d{2}\/\d{2}|\d{4}\/\d{2}\/\d{2})$/, `短日期：${l.dateText}`);
+    assert.equal(l.filtersToggle, true);
+    assert.equal(l.authorField, false, "没设值的作者过滤应收起");
+    assert.deepEqual(l.firstLine, ["search", "branch", "filters-toggle"], "搜索框、分支、筛选按钮应在同一行");
+    // 多仓库时仓库下拉单独占一行，再加一行搜索 / 分支 / 筛选
+    assert.equal(r.toolbar.repoSelectVisible, true);
+    assert.ok(l.toolbarHeight < 64, `收起时过滤栏应只有两行（仓库 + 搜索），实际高 ${l.toolbarHeight}`);
+  });
+
+  await step("侧栏里展开 / 收起筛选；设了值的过滤项收起时也显示", async () => {
+    let r = await act("toggleFilters");
+    assert.equal(r.layout.authorField, true);
+    assert.equal(r.layout.pathField, true);
+    r = await act("toggleFilters");
+    assert.equal(r.layout.authorField, false);
+    r = await act("setQuery", { author: "Bob" });
+    assert.equal(r.layout.authorField, true, "已按作者过滤时应一直显示作者框");
+    assert.equal(r.layout.pathField, false);
+    r = await act("setQuery", DEFAULT_QUERY);
+    assert.equal(r.commitCount, 7);
+  });
+
+  await step("加载默认仓库的全部提交、分支图、引用标签、仓库下拉", async () => {
     const r = await until((x) => x.commitCount === 7 && x.details !== null, "默认仓库加载完");
     assert.equal(r.root, fx.root);
     assert.equal(r.error, "");
@@ -205,20 +268,59 @@ export async function run(): Promise<void> {
     await act("toggleDir", "dir");
   });
 
-  if (process.env.GLV_SHOT_DIR) {
-    await step("截图（深色 / 浅色主题）", async () => {
-      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+  await step("拖到底部面板：自动变成左右排布，作者列、完整日期、过滤项都回来；拖回侧栏又变回上下排布", async () => {
+    const before = api.provider.viewStatus().events.length;
+    await moveView(PANEL);
+    console.log(`    移到面板后：${JSON.stringify(api.provider.viewStatus())}`);
+    // 和输出视图挤在同一个面板容器里只能分到一半宽；藏掉输出视图，等于用户把它拖成面板里单独的一个标签
+    await vscode.commands.executeCommand("workbench.panel.output.removeView");
+    console.log(`    藏掉输出视图后：${JSON.stringify(api.provider.viewStatus())}`);
+    // 藏掉输出视图会让面板重新布局，新 webview 偶尔停在「API 说可见、实际没显示」的状态（消息一直不处理），
+    // 用户拖动视图时视图本来就会被显示出来；这里同样显式打开一次
+    await vscode.commands.executeCommand("gitLogView.open");
+    let r: Report;
+    try {
+      await viewReady("移到面板");
+      assert.ok(api.provider.viewStatus().events.slice(before).includes("resolve"), "移动视图应重建 webview");
+      r = await until((x) => !x.layout.narrow && x.commitCount === 7 && x.details !== null, "移到面板后重新加载");
+    } catch (e) {
+      await screenshot("fail-move-panel").catch(() => undefined);
+      throw e;
+    }
+    const l = r.layout;
+    assert.ok(l.width >= 640, `面板宽度 ${l.width}`);
+    assert.equal(l.detailsRight, true, "详情应在列表右边");
+    assert.equal(l.compact, false);
+    assert.equal(l.authorColumn, true);
+    assert.match(l.dateText, /^(今天|昨天|\d{4}\/\d{2}\/\d{2}) \d{2}:\d{2}$/, `完整日期：${l.dateText}`);
+    assert.equal(l.filtersToggle, false);
+    assert.equal(l.authorField, true, "宽的时候过滤项全部显示");
+    assert.deepEqual(r.graphRows.map((g) => g.col), [0, 0, 0, 0, 1, 1, 0]);
+    if (process.env.GLV_SHOT_DIR) {
       await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");
+      await act("select", 2);
+      await sleep(800);
+      await screenshot("panel-dark");
+      await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");
+    }
+    await moveView(SIDEBAR);
+    await viewReady("移回侧栏");
+    r = await until((x) => x.layout.narrow && x.layout.width > 0 && x.commitCount === 7, "移回侧栏");
+    assert.equal(r.layout.detailsBelow, true);
+  });
+
+  if (process.env.GLV_SHOT_DIR) {
+    await step("截图：侧栏（深色 / 浅色主题）", async () => {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       await act("select", 3);
       await act("select", 2);
       await sleep(800);
-      await screenshot("dark");
+      await screenshot("sidebar-dark");
       const cfg = vscode.workspace.getConfiguration("workbench");
       await cfg.update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
       await sleep(1500);
-      await screenshot("light");
+      await screenshot("sidebar-light");
       await cfg.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
-      await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");
       await sleep(500);
     });
   }

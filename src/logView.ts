@@ -1,4 +1,4 @@
-// 底部面板里的 Git Log webview：负责和 webview 通信、调 git、打开 diff。
+// Git Log 视图（默认在左侧活动栏，可拖到底部面板）：负责和 webview 通信、调 git、打开 diff。
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -22,6 +22,8 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   private signature = "";
   private readonly disposables: vscode.Disposable[] = [];
   private testWaiter: ((report: unknown) => void) | undefined;
+  /** e2e 诊断用：webview 的创建 / 就绪 / 销毁记录 */
+  private readonly viewEvents: string[] = [];
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -36,6 +38,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
+    this.viewEvents.push("resolve");
     this.view = view;
     this.webviewReady = false;
     view.webview.options = {
@@ -45,6 +48,9 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     view.webview.html = this.html(view.webview);
     view.webview.onDidReceiveMessage((m: ToHost) => void this.onMessage(m), undefined, this.disposables);
     view.onDidDispose(() => {
+      this.viewEvents.push(this.view === view ? "dispose" : "dispose-old");
+      // 视图被拖到别的位置时会新建一个 webview，旧的可能在新的之后才销毁，别把新的清掉
+      if (this.view !== view) return;
       this.view = undefined;
       this.webviewReady = false;
     });
@@ -78,6 +84,17 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     // 单文件历史按 IDEA 的习惯只看当前分支
     if (isFile) query.branch = BRANCH_HEAD;
     this.post({ type: "setFilter", query });
+  }
+
+  /** e2e 测试用：webview 当前是否已创建、可见、就绪，以及历次事件。 */
+  viewStatus(): { resolved: boolean; visible: boolean; ready: boolean; pending: number; events: string[] } {
+    return {
+      resolved: !!this.view,
+      visible: !!this.view?.visible,
+      ready: this.webviewReady,
+      pending: this.pending.length,
+      events: [...this.viewEvents],
+    };
   }
 
   /** e2e 测试用：让 webview 执行一个动作并回报界面状态。 */
@@ -158,6 +175,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   private async onMessage(m: ToHost): Promise<void> {
     switch (m.type) {
       case "ready": {
+        this.viewEvents.push("ready");
         await this.repos.ready();
         this.root = this.pickDefaultRoot();
         this.webviewReady = true;
