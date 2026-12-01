@@ -78,6 +78,7 @@ interface Report {
     search: string;
     repoSelectVisible: boolean;
     clearVisible: boolean;
+    clearOne: string[];
   };
 }
 
@@ -291,7 +292,46 @@ export async function run(): Promise<void> {
     assert.deepEqual(r.commits.map((c) => c.subject), ["feat: tweak c", "feat: add c"]);
     r = await act("setQuery", DEFAULT_QUERY);
     assert.equal(r.commitCount, 7);
+    // 作者可以选「我」：候选第一项固定是当前 git 用户（夹具里是 Alice）
+    r = await act("typeAuthor", "");
+    assert.equal(r.menu.items[0], "我（Alice）");
+    await act("authorKey", "ArrowDown");
+    r = await act("authorKey", "Enter");
+    assert.equal(r.query.author, "Alice");
+    assert.ok(r.commits.every((c) => c.subject !== "feat: add c"), "选「我」后不应有 Bob 的提交");
+    // 每一项设了值才出现自己的 ×，点了只清这一项
+    assert.deepEqual(r.toolbar.clearOne, ["author"]);
+    r = await act("clearFilter", "author");
+    assert.equal(r.query.author, "");
+    assert.equal(r.commitCount, 7);
+    assert.deepEqual(r.toolbar.clearOne, []);
+    // 直接输入 me 回车也是当前用户
+    await act("typeAuthor", "me");
+    r = await act("authorKey", "Enter");
+    assert.equal(r.query.author, "Alice");
+    r = await act("clickBranch", "refs/heads/feature");
+    r = await act("setQuery", { search: "c" });
+    assert.deepEqual(r.toolbar.clearOne.sort(), ["author", "branch", "search"]);
+    r = await act("clearFilter", "branch");
+    assert.equal(r.query.branch, BRANCH_ALL);
+    assert.equal(r.query.author, "Alice", "清分支不应影响作者");
+    assert.equal(r.query.search, "c", "清分支不应影响搜索");
+    r = await act("clearFilter", "search");
+    assert.equal(r.query.search, "");
+    assert.equal(r.toolbar.search, "");
+    r = await act("clearFilter", "author");
+    assert.deepEqual(r.query, DEFAULT_QUERY);
+    assert.equal(r.toolbar.clearVisible, false);
     if (process.env.GLV_SHOT_DIR) {
+      await act("typeAuthor", "");
+      await sleep(600);
+      await screenshot("menu-author");
+      await act("closeMenu");
+      await act("clickBranch", "refs/heads/feature");
+      await act("setQuery", { author: "Alice", since: "1.year.ago" });
+      await sleep(500);
+      await screenshot("clear-one");
+      await act("setQuery", DEFAULT_QUERY);
       await act("openMenu", "branch");
       await sleep(600);
       await screenshot("menu-branch");

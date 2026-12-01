@@ -1155,3 +1155,47 @@ a.hash:hover {
 .file-row .dirname {
   color: var(--vscode-foreground);
 }
+
+/* ------------------------------------------------------------ 单项清除的小 × */
+
+.clear-one {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-radius: 4px;
+}
+
+.clear-one:hover {
+  color: var(--vscode-foreground);
+  background: var(--hover);
+}
+
+.clear-one .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.6;
+}
+
+/* 只有设了值的过滤项才显示 × */
+.field.active > .clear-one,
+.search-box.active > .clear-one {
+  display: inline-flex;
+}
+
+/* 搜索框里的 × 放在框内右侧 */
+.search-box > .clear-one {
+  position: absolute;
+  right: 13px;
+  margin: 0;
+}
+
+.search-box.active > input {
+  padding-right: 26px;
+}

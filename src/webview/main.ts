@@ -209,17 +209,34 @@ branchesBtn.title = "显示 / 隐藏左边的分支树";
 const searchBox = el("span", "search-box");
 searchBox.append(icon("search"), searchInput);
 
-function labeled(label: string, control: HTMLElement, cls: string): HTMLElement {
+/** 只清掉这一项过滤的小 × 按钮（这一项设了值时才显示，CSS 控制） */
+function clearOne(name: string, onClear: () => void): HTMLButtonElement {
+  const b = el("button", "clear-one");
+  b.type = "button";
+  b.title = "清除这一项";
+  b.dataset.for = name;
+  b.appendChild(icon("close"));
+  b.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onClear();
+  });
+  return b;
+}
+
+function labeled(label: string, control: HTMLElement, cls: string, clear?: HTMLButtonElement): HTMLElement {
   // 下拉按钮不能放在 <label> 里（点标签文字会再触发一次按钮点击）
   const w = el(control instanceof HTMLButtonElement ? "div" : "label", `field ${cls}`);
   w.append(el("span", "field-label", label), control);
+  if (clear) w.appendChild(clear);
   return w;
 }
 
 // 窄布局下 secondary 的过滤项默认收起，已经设了值的（active）始终显示
-const authorField = labeled("作者", authorInput, "f-author secondary");
-const sinceField = labeled("日期", sinceDd.el, "f-since secondary");
-const pathField = labeled("路径", pathInput, "f-path secondary");
+const authorField = labeled("作者", authorInput, "f-author secondary", clearOne("author", () => applyQuery({ ...query, author: "" })));
+const sinceField = labeled("日期", sinceDd.el, "f-since secondary", clearOne("since", () => applyQuery({ ...query, since: "" })));
+const pathField = labeled("路径", pathInput, "f-path secondary", clearOne("path", () => applyQuery({ ...query, path: "", follow: false })));
+searchBox.appendChild(clearOne("search", () => applyQuery({ ...query, search: "" })));
 
 const branchField = (): HTMLElement => branchDd.el.parentElement!;
 // 仓库放最左边（IDEA 的项目切换也在最左）；只有一个仓库时隐藏
@@ -227,7 +244,7 @@ toolbar.append(
   repoDd.el,
   branchesBtn,
   searchBox,
-  labeled("分支", branchDd.el, "f-branch"),
+  labeled("分支", branchDd.el, "f-branch", clearOne("branch", () => applyQuery({ ...query, branch: BRANCH_ALL }))),
   filtersBtn,
   authorField,
   sinceField,
@@ -507,6 +524,7 @@ function syncToolbar(): void {
   sinceField.classList.toggle("active", !!query.since);
   pathField.classList.toggle("active", !!query.path);
   branchField().classList.toggle("active", query.branch !== BRANCH_ALL);
+  searchBox.classList.toggle("active", !!query.search);
   for (const r of branchTree.querySelectorAll<HTMLElement>(".b-row")) r.classList.toggle("selected", r.dataset.value === query.branch);
 }
 
@@ -569,12 +587,25 @@ function addAuthors(names: string[]): void {
 // 作者联想：输入框下面弹出自绘的候选菜单（焦点留在输入框，↑ ↓ 回车选择）
 let authorMenu: PopupMenu | null = null;
 
+/** 作者框里填 me / 我 表示当前的 git 用户（user.name） */
+function resolveAuthor(text: string): string {
+  const t = text.trim();
+  return /^(me|我)$/i.test(t) && repo?.userName ? repo.userName : t;
+}
+
 function authorItems(): MenuItem[] {
   const q = authorInput.value.trim().toLowerCase();
-  return [...authors]
-    .filter((n) => !q || n.toLowerCase().includes(q))
-    .slice(0, 12)
-    .map((n) => ({ value: n, label: n, hint: n === repo?.userName ? "我" : undefined }));
+  const me = repo?.userName;
+  const items: MenuItem[] = [];
+  // 「我」固定放第一项（IDEA 的 User 过滤也有 me）
+  if (me && (!q || "me".startsWith(q) || "我".startsWith(q) || me.toLowerCase().includes(q))) {
+    items.push({ value: me, label: `我（${me}）`, hint: "me" });
+  }
+  for (const n of authors) {
+    if (items.length >= 13) break;
+    if (n !== me && (!q || n.toLowerCase().includes(q))) items.push({ value: n, label: n });
+  }
+  return items;
 }
 
 function showAuthorMenu(): void {
@@ -616,7 +647,7 @@ searchInput.addEventListener("keydown", (e) => {
   }
 });
 branchDd.onChange = (v) => applyQuery({ ...query, branch: v });
-authorInput.addEventListener("change", () => applyQuery({ ...query, author: authorInput.value.trim() }));
+authorInput.addEventListener("change", () => applyQuery({ ...query, author: resolveAuthor(authorInput.value) }));
 authorInput.addEventListener("focus", showAuthorMenu);
 authorInput.addEventListener("input", showAuthorMenu);
 authorInput.addEventListener("blur", () => authorMenu?.close());
@@ -636,7 +667,7 @@ authorInput.addEventListener("keydown", (e) => {
       return;
     }
   }
-  if (e.key === "Enter") applyQuery({ ...query, author: authorInput.value.trim() });
+  if (e.key === "Enter") applyQuery({ ...query, author: resolveAuthor(authorInput.value) });
 });
 sinceDd.onChange = (v) => applyQuery({ ...query, since: v });
 const normPath = (p: string): string => p.trim().replace(/\\/g, "/").replace(/^\.?\/+/, "").replace(/\/+$/, "");
@@ -1535,6 +1566,9 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       }
       break;
     }
+    case "clearFilter":
+      toolbar.querySelector<HTMLButtonElement>(`.clear-one[data-for="${arg as string}"]`)?.click();
+      break;
     case "menuClick":
       clickMenuItem(arg as string);
       break;
@@ -1668,6 +1702,7 @@ function report(): unknown {
       search: searchInput.value,
       repoSelectVisible: !repoDd.el.hidden,
       clearVisible: !clearBtn.hidden,
+      clearOne: [...toolbar.querySelectorAll<HTMLElement>(".clear-one")].filter((b) => shown(b)).map((b) => b.dataset.for ?? ""),
     },
   };
 }
