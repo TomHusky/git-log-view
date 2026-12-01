@@ -41,3 +41,17 @@ function iconEl(name: string, cls: string): HTMLElement {
 export const fileIconEl = (fileName: string): HTMLElement => iconEl(fileIconName(fileName), "file-icon");
 
 export const folderIconEl = (folderName: string, open: boolean): HTMLElement => iconEl(folderIconName(folderName, open), "folder-icon");
+
+/** IDEA 里 Java 类的图标：蓝色圆圈里一个 C（Git Log 的变更文件树里 IDEA 就是这么显示的） */
+const JAVA_CLASS_SVG =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="#548af7" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M10.4 6.3a2.9 2.9 0 1 0 0 3.4"/></svg>';
+
+/** 变更文件树用的文件图标：Java 用类图标，其余用 Material 图标 */
+export function treeFileIconEl(fileName: string): HTMLElement {
+  if (!fileName.toLowerCase().endsWith(".java")) return fileIconEl(fileName);
+  const span = document.createElement("span");
+  span.className = "fi file-icon";
+  span.dataset.icon = "java-class";
+  span.innerHTML = JAVA_CLASS_SVG;
+  return span;
+}

@@ -6,21 +6,28 @@
   --muted: var(--vscode-descriptionForeground);
   --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
 
-  /* 文件名颜色：从 IDEA 深色主题截图里取样（修改的淡蓝 #70aeff，被删除的和路径同一个灰）；新增、未跟踪、冲突是按 IDEA 习惯估的 */
+  /* 文件名颜色：从 IDEA 深色主题截图里取样（修改的淡蓝 #70aeff，未跟踪的粉红 #e88e89，被删除的和路径同一个灰）；新增、冲突是按 IDEA 习惯估的 */
   --c-modified: #70aeff;
   --c-added: #73bd79;
-  --c-untracked: #d0845f;
+  --c-untracked: #e88e89;
   --c-deleted: #6e737a;
   --c-conflict: #f75464;
+
+  /* 勾选框：IDEA 深色主题取样 */
+  --cb-fill: #3474f4;
+  --cb-border: #5a5e63;
+  --cb-bg: #2a2d30;
 }
 
 /* 浅色主题：颜色要深一些才看得清 */
 body.vscode-light {
   --c-modified: #2f6fd0;
   --c-added: #3d8a3d;
-  --c-untracked: #b5683a;
+  --c-untracked: #c9504a;
   --c-deleted: #8a8f98;
   --c-conflict: #c93a3a;
+  --cb-border: #a5a9b3;
+  --cb-bg: #ffffff;
 }
 
 * {
@@ -40,7 +47,6 @@ body {
   background: transparent;
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size, 13px);
-  -webkit-font-smoothing: antialiased;
 }
 
 #app {
@@ -188,34 +194,34 @@ body {
   transform: rotate(90deg);
 }
 
-/* 勾选框：蓝底白勾 */
+/* 勾选框：16×16，选中 / 部分选中是 #3474f4 蓝底白勾（量自 IDEA） */
 .cb {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
-  background: var(--vscode-checkbox-background, transparent);
-  border: 1px solid var(--vscode-checkbox-border, var(--muted));
-  border-radius: 3px;
+  width: 16px;
+  height: 16px;
+  background: var(--cb-bg);
+  border: 1px solid var(--cb-border);
+  border-radius: 4px;
 }
 
 .cb:hover {
-  border-color: var(--vscode-focusBorder);
+  border-color: var(--cb-fill);
 }
 
 .cb.on,
 .cb.mixed {
-  background: var(--vscode-button-background);
-  border-color: var(--vscode-button-background);
+  background: var(--cb-fill);
+  border-color: var(--cb-fill);
 }
 
 .cb svg {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
   fill: none;
-  stroke: var(--vscode-button-foreground, #fff);
+  stroke: #fff;
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -360,11 +366,45 @@ body.vscode-light .fi svg {
   user-select: none;
 }
 
+/* 和列表里的勾选框同样式（自绘，不用浏览器自带的） */
 .amend input {
-  width: 15px;
-  height: 15px;
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  accent-color: var(--vscode-button-background);
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--cb-bg);
+  border: 1px solid var(--cb-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.amend input:hover {
+  border-color: var(--cb-fill);
+}
+
+.amend input:checked {
+  background: var(--cb-fill);
+  border-color: var(--cb-fill);
+}
+
+.amend input:checked::after {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.amend input:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
 }
 
 .message {

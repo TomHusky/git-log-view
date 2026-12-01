@@ -41,6 +41,7 @@ async function main(): Promise<void> {
       GLV_FIXTURE: JSON.stringify({ ...fx, bulk, busy }),
       GLV_SHOT_DIR: shotDir ?? "",
       GLV_CDP_PORT: cdpPort,
+      GLV_WIDE_SHOT: process.env.GLV_WIDE_SHOT ?? "",
       // 扩展里会真的提交：不受用户全局 git 配置（签名、钩子）影响
       GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
       GIT_CONFIG_NOSYSTEM: "1",

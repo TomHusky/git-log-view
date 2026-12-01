@@ -1,15 +1,15 @@
 /* Git Log 面板。颜色全部取 VS Code 主题变量，深浅色主题自动跟随；版式参考 IDEA 的 Git → Log。 */
 
 :root {
-  /* 分支图调色板：VS Code 自带 Source Control Graph 的主题色为主（把偏暗的棕色换成橙色），后 3 个补足 */
-  --g0: var(--vscode-scmGraph-foreground1, #ffb000);
-  --g1: var(--vscode-scmGraph-foreground2, #dc267f);
-  --g2: var(--vscode-charts-orange, #d18616);
-  --g3: var(--vscode-scmGraph-foreground4, #40b0a6);
-  --g4: var(--vscode-scmGraph-foreground5, #b66dff);
-  --g5: var(--vscode-charts-blue, #3794ff);
-  --g6: var(--vscode-charts-green, #89d185);
-  --g7: var(--vscode-scmGraph-foreground3, #c27a2c);
+  /* 分支图调色板：第一条泳道 #9a783d 是从 IDEA 截图里取样的暗金色，其余按同样的低饱和度配（VS Code 自带的那套太亮） */
+  --g0: #9a783d;
+  --g1: #a65a80;
+  --g2: #a8603a;
+  --g3: #4a9690;
+  --g4: #8a6cb0;
+  --g5: #4f80b5;
+  --g6: #6a9a58;
+  --g7: #a85a50;
 
   --ref-local: var(--vscode-scmGraph-historyItemRefColor, #59a4f9);
   --ref-remote: var(--vscode-scmGraph-historyItemRemoteRefColor, #b180d7);
@@ -30,6 +30,14 @@
 }
 
 body.vscode-light {
+  --g0: #a8791f;
+  --g1: #b03a72;
+  --g2: #b45a1f;
+  --g3: #1f8a82;
+  --g4: #7a4fb0;
+  --g5: #2f6fb5;
+  --g6: #4a8a30;
+  --g7: #a8402f;
   --c-modified: #2f6fd0;
   --c-added: #3d8a3d;
   --c-deleted: #8a8f98;
@@ -51,7 +59,6 @@ body {
   color: var(--vscode-foreground);
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size, 13px);
-  -webkit-font-smoothing: antialiased;
 }
 
 #app {
@@ -1145,4 +1152,14 @@ a.hash:hover {
   max-width: 90px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 变更文件树里的文件夹：灰色线框，展开时不变色（IDEA 的样子） */
+.plain-folder {
+  color: var(--vscode-icon-foreground, var(--muted));
+  opacity: 0.8;
+}
+
+.file-row .dirname {
+  color: var(--vscode-foreground);
 }

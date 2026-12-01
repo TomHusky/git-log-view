@@ -251,6 +251,7 @@ export function makeBusyRepo(root: string): void {
   }
   run(["checkout", "-q", "master"]);
   commit("fix: 三角洲行动登录受限和账号冻结售后校验", "yang.li");
+  commit("fix(luowj)：持久化数据库加密密钥并统一服务启动配置", "luowj"); // 和 IDEA 截图里同一行文字，用来比较字体粗细
   // 远程分支：master / develop 和一半的功能分支
   for (const ref of run(["for-each-ref", "--format=%(refname:short)", "refs/heads"]).trim().split("\n")) {
     if (ref === "master" || ref === "develop" || ref.includes("-feature-") || ref.endsWith("-3")) {

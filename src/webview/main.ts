@@ -5,7 +5,7 @@
 // 列表是虚拟滚动的（只渲染可见行），滚到底自动加载下一页。
 
 import { GraphBuilder, type GraphRow } from "../shared/graph";
-import { fileIconEl, folderIconEl } from "./fileIcons";
+import { treeFileIconEl } from "./fileIcons";
 import { clickMenuItem, Dropdown, menuState, PopupMenu, type MenuItem } from "./menu";
 import {
   BRANCH_ALL,
@@ -1213,52 +1213,70 @@ const STATUS_TEXT: Record<string, string> = {
   X: "未知",
 };
 
+/** 根节点（仓库名）折叠状态用的键，不会和真实目录路径重名 */
+const ROOT_KEY = "\0root";
+
 function renderFileTree(files: FileChange[]): void {
   if (!files.length) {
     filesEl.appendChild(el("div", "placeholder", multi ? "这些提交合起来没有改动文件" : "这个提交没有改动文件"));
     return;
   }
+  const folder = (open: boolean): HTMLElement => {
+    // 朴素的灰色线框文件夹（IDEA 的样子），不用彩色的 Material 文件夹
+    const f = icon("folder", "plain-folder");
+    f.classList.toggle("open", open);
+    return f as unknown as HTMLElement;
+  };
+  const dirRow = (key: string, name: string, count: number, depth: number, collapsed: boolean, extra?: string): HTMLElement => {
+    const row = el("div", "file-row dir");
+    row.style.paddingLeft = `${4 + depth * 18}px`;
+    row.dataset.dir = key;
+    row.setAttribute("aria-expanded", String(!collapsed));
+    row.append(twisty(!collapsed), folder(!collapsed), el("span", "dirname", name), el("span", "count", `${count} 个文件`));
+    if (extra) row.appendChild(el("span", "count", extra));
+    return row;
+  };
+
   const walk = (node: DirNode, depth: number): void => {
     const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
     for (let dir of dirs) {
-      // 只有一个子目录且没有文件的目录链压成一行：src/webview
+      // 只有一个子目录且没有文件的目录链压成一行：src/main/java/com/game
       let name = dir.name;
       while (dir.files.length === 0 && dir.dirs.size === 1) {
         dir = [...dir.dirs.values()][0];
         name += "/" + dir.name;
       }
       const collapsed = collapsedDirs.has(dir.path);
-      const row = el("div", "file-row dir");
-      row.style.paddingLeft = `${4 + depth * 16}px`;
-      row.dataset.dir = dir.path;
-      row.setAttribute("aria-expanded", String(!collapsed));
-      row.append(twisty(!collapsed), folderIconEl(name.split("/").pop() ?? name, !collapsed), el("span", "dirname", name));
-      row.appendChild(el("span", "count", `${countFiles(dir)} 个文件`));
-      filesEl.appendChild(row);
+      filesEl.appendChild(dirRow(dir.path, name, countFiles(dir), depth, collapsed));
       if (!collapsed) walk(dir, depth + 1);
     }
-    const files = [...node.files].sort((a, b) => fileName(a.path).localeCompare(fileName(b.path)));
-    for (const f of files) {
+    const sorted = [...node.files].sort((a, b) => fileName(a.path).localeCompare(fileName(b.path)));
+    for (const f of sorted) {
       const row = el("div", `file-row file s-${f.status}`);
-      row.style.paddingLeft = `${4 + depth * 16}px`;
+      row.style.paddingLeft = `${4 + depth * 18}px`;
       row.dataset.path = f.path;
       row.title = `${STATUS_TEXT[f.status] ?? f.status}：${f.oldPath ? `${f.oldPath} → ` : ""}${f.path}\n双击查看差异`;
-      row.append(twisty(null), fileIconEl(fileName(f.path)), el("span", "fname", fileName(f.path)));
+      row.append(twisty(null), treeFileIconEl(fileName(f.path)), el("span", "fname", fileName(f.path)));
       if (f.oldPath) row.appendChild(el("span", "dim", `← ${f.oldPath}`));
-      const trail = el("span", "trail");
       if (f.status !== "D") {
+        // 状态用文件名颜色表示（修改蓝 / 新增绿 / 删除灰），行尾只有悬停时才出现的「打开」
+        const trail = el("span", "trail");
         const open = el("button", "open-file", "打开");
         open.title = "打开工作区中的这个文件";
         open.dataset.open = f.path;
         trail.appendChild(open);
+        row.appendChild(trail);
       }
-      trail.appendChild(el("span", "status", f.status));
-      row.appendChild(trail);
       if (f.path === selectedFile) row.classList.add("selected");
       filesEl.appendChild(row);
     }
   };
-  walk(buildTree(files), 0);
+
+  // 最上面是仓库根节点：仓库名 + 文件总数，和 IDEA 一样
+  const rootName = repo?.repos.find((r) => r.root === repo?.root)?.label ?? "仓库";
+  const rootCollapsed = collapsedDirs.has(ROOT_KEY);
+  filesEl.appendChild(dirRow(ROOT_KEY, rootName, files.length, 0, rootCollapsed));
+  if (!rootCollapsed) walk(buildTree(files), 1);
 }
 
 function countFiles(n: DirNode): number {
@@ -1540,6 +1558,9 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       break;
     case "toggleFilters":
       filtersBtn.click();
+      break;
+    case "toggleBranches":
+      branchesBtn.click();
       break;
     case "openMenu": {
       // 打开某个下拉菜单：branch / since / repo / author

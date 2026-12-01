@@ -352,6 +352,9 @@ export async function run(): Promise<void> {
       `文件树：${r.details!.domFileRows.join(" | ")}`,
     );
     assert.ok(r.details!.domFileRows.some((t) => t.startsWith("▾ dir")), `应有 dir 目录行：${r.details!.domFileRows.join(" | ")}`);
+    // 和 IDEA 一样最上面是仓库根节点（仓库名 + 文件数），文件行尾没有 A / M / D 状态字母
+    assert.equal(r.details!.domFileRows[0], "▾ alpha 2 个文件");
+    assert.ok(!r.details!.domFileRows.some((t) => / [AMDR]$/.test(t)), `不应再有状态字母：${r.details!.domFileRows.join(" | ")}`);
     await act("openFile", "renamed.txt");
     const { tab, input } = await activeDiff("renamed.txt");
     assert.equal(input.original.scheme, "gitlog-rev");
@@ -636,6 +639,14 @@ export async function run(): Promise<void> {
       await api.changes.refresh();
       await sleep(1200);
       await screenshot("commit-ide-dark");
+      if (process.env.GLV_WIDE_SHOT) {
+        // 收起分支树 + 选中单个提交让列表更宽，标题不被截断，用来对比字体粗细
+        await act("toggleBranches");
+        await act("select", 0);
+        await sleep(800);
+        await screenshot("log-wide");
+        await act("toggleBranches");
+      }
       const cfg = vscode.workspace.getConfiguration("workbench");
       await cfg.update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
       await sleep(1500);
