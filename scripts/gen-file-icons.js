@@ -30,6 +30,20 @@ dao mapper mappers entity entities dto vo middleware middlewares hooks types sty
 node_modules .git .github .gitlab .vscode .idea migrations db database sql mock mocks vendor bin tmp temp logs log packages modules plugins
 router routes store stores redux layout layouts templates template web client server app core common shared domain infra`.split(/\s+/);
 
+// 按 IDEA 里同类文件图标的颜色重新上色（颜色是从 IDEA 深色主题的截图里取样的）：
+// Java 橙褐、TS / React / Markdown 蓝、JSON 紫、Python 和纯文本灰。没列的保持 Material 原色。
+const RECOLOR = {
+  java: "#c77e55",
+  typescript: "#548cf4",
+  react_ts: "#548af7",
+  react: "#548af7",
+  markdown: "#548af7",
+  readme: "#548af7",
+  json: "#b48cec",
+  python: "#c4c5ca",
+  document: "#c4c5ca",
+};
+
 const iconsDir = path.join(pkgDir, "icons");
 const names = new Set();
 const skipped = [];
@@ -43,6 +57,7 @@ function svgOf(name) {
     skipped.push(name);
     return null;
   }
+  if (RECOLOR[name]) s = s.replace(/fill="#[0-9a-fA-F]{3,8}"/g, `fill="${RECOLOR[name]}"`);
   return s.replace(/\sxmlns="[^"]*"/, "").replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><");
 }
 

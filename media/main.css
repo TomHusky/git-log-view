@@ -16,20 +16,22 @@
   --ref-tag: var(--vscode-charts-yellow, #cca700);
   --ref-current: var(--vscode-gitDecoration-addedResourceForeground, #81b88b);
 
-  /* 文件名颜色：IDEA 的做法——修改蓝、新增绿、删除灰，压低亮度和饱和度（和左侧「提交」视图一致） */
-  --c-modified: #6f93c4;
-  --c-added: #6b9a5e;
-  --c-deleted: #7c8189;
+  /* 文件名颜色：从 IDEA 深色主题截图里取样（和左侧「提交」视图一致） */
+  --c-modified: #70aeff;
+  --c-added: #73bd79;
+  --c-deleted: #6e737a;
 
-  --row-h: 22px;
+  /* 树（分支树、变更文件）的行高；提交列表是 26px，在 .row 里单独设 */
+  --row-h: 24px;
+  --log-row-h: 26px;
   --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
   --muted: var(--vscode-descriptionForeground);
   --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
 }
 
 body.vscode-light {
-  --c-modified: #3d6aa8;
-  --c-added: #3f7a35;
+  --c-modified: #2f6fd0;
+  --c-added: #3d8a3d;
   --c-deleted: #8a8f98;
 }
 
@@ -511,8 +513,8 @@ button.clear:hover {
 .row {
   display: flex;
   align-items: center;
-  height: var(--row-h);
-  line-height: var(--row-h);
+  height: var(--log-row-h);
+  line-height: var(--log-row-h);
   white-space: nowrap;
 }
 
@@ -589,11 +591,13 @@ button.clear:hover {
   position: relative;
 }
 
+/* 选中条左右各内缩 4px、带圆角（IDEA 的样子） */
 .row {
   position: absolute;
-  left: 0;
-  right: 0;
-  padding: 0 10px 0 6px;
+  left: 4px;
+  right: 4px;
+  padding: 0 8px 0 6px;
+  border-radius: 4px;
   cursor: default;
 }
 
@@ -621,7 +625,7 @@ button.clear:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-left: 8px;
+  padding-left: 4px;
 }
 
 /* 合并提交淡一点（IDEA 也是） */
@@ -807,11 +811,10 @@ svg.graph .plain {
 .fi svg {
   width: 16px;
   height: 16px;
-  filter: saturate(0.55) brightness(0.88);
 }
 
 body.vscode-light .fi svg {
-  filter: saturate(0.75) brightness(0.92);
+  filter: brightness(0.8) saturate(1.15);
 }
 
 .dirname {
@@ -864,7 +867,6 @@ body.vscode-light .fi svg {
 .s-A .status, .s-A .fname,
 .s-C .status, .s-C .fname { color: var(--c-added); }
 .s-D .status, .s-D .fname { color: var(--c-deleted); }
-.s-D .fname { text-decoration: line-through; }
 
 .files:focus .file-row.selected .status,
 .files:focus .file-row.selected .fname {

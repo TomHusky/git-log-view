@@ -6,21 +6,21 @@
   --muted: var(--vscode-descriptionForeground);
   --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
 
-  /* 文件名颜色：IDEA 的做法——修改蓝、新增绿、未跟踪橙褐、删除灰、冲突红，但压低亮度和饱和度，不刺眼 */
-  --c-modified: #6f93c4;
-  --c-added: #6b9a5e;
-  --c-untracked: #b08560;
-  --c-deleted: #7c8189;
-  --c-conflict: #c0605c;
+  /* 文件名颜色：从 IDEA 深色主题截图里取样（修改的淡蓝 #70aeff，被删除的和路径同一个灰）；新增、未跟踪、冲突是按 IDEA 习惯估的 */
+  --c-modified: #70aeff;
+  --c-added: #73bd79;
+  --c-untracked: #d0845f;
+  --c-deleted: #6e737a;
+  --c-conflict: #f75464;
 }
 
 /* 浅色主题：颜色要深一些才看得清 */
 body.vscode-light {
-  --c-modified: #3d6aa8;
-  --c-added: #3f7a35;
-  --c-untracked: #98642f;
+  --c-modified: #2f6fd0;
+  --c-added: #3d8a3d;
+  --c-untracked: #b5683a;
   --c-deleted: #8a8f98;
-  --c-conflict: #b03a36;
+  --c-conflict: #c93a3a;
 }
 
 * {
@@ -240,9 +240,13 @@ body {
   color: var(--vscode-icon-foreground, var(--muted));
 }
 
-.count,
-.dim {
+.count {
   color: var(--muted);
+}
+
+/* 路径：IDEA 里是 #72757b 的灰，随前景色按比例淡出 */
+.dim {
+  color: color-mix(in srgb, var(--vscode-foreground) 48%, transparent);
 }
 
 .count {
@@ -286,7 +290,6 @@ body {
 
 .s-D .name {
   color: var(--c-deleted);
-  text-decoration: line-through;
 }
 
 .s-U .name {
@@ -308,12 +311,11 @@ body {
 .fi svg {
   width: 16px;
   height: 16px;
-  /* 压低饱和度和亮度：Material 图标原样放在深色背景上太亮 */
-  filter: saturate(0.55) brightness(0.88);
 }
 
+/* 浅色背景上 IDEA 的浅色图标要深一点才看得清 */
 body.vscode-light .fi svg {
-  filter: saturate(0.75) brightness(0.92);
+  filter: brightness(0.8) saturate(1.15);
 }
 
 /* ------------------------------------------------------------ 分隔条 */

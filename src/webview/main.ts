@@ -30,8 +30,9 @@ declare function acquireVsCodeApi(): {
 const vsc = acquireVsCodeApi();
 const send = (m: ToHost): void => vsc.postMessage(m);
 
-const ROW_H = 22;
-const LANE_W = 12;
+/** 提交列表的行高、泳道宽（量自 IDEA 的 Git Log：行距 26px） */
+const ROW_H = 26;
+const LANE_W = 14;
 const OVERSCAN = 10;
 const PALETTE = 8;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -894,15 +895,15 @@ function graphSvg(r: GraphRow, isHead: boolean): SVGSVGElement {
   }
   const g = `g${r.color % PALETTE}`;
   // HEAD：实心点外加一圈
-  if (isHead) svg.appendChild(svgEl("circle", { cx: X(r.col), cy: ROW_H / 2, r: 6, class: `${g} head-ring` }));
-  svg.appendChild(svgEl("circle", { cx: X(r.col), cy: ROW_H / 2, r: isHead ? 3.5 : 3.2, class: `${g} node` }));
+  if (isHead) svg.appendChild(svgEl("circle", { cx: X(r.col), cy: ROW_H / 2, r: 6.5, class: `${g} head-ring` }));
+  svg.appendChild(svgEl("circle", { cx: X(r.col), cy: ROW_H / 2, r: 4.2, class: `${g} node` }));
   return svg;
 }
 
 function plainDot(isHead: boolean): SVGSVGElement {
   const svg = svgEl("svg", { class: "graph", width: LANE_W, height: ROW_H });
-  if (isHead) svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 5.5, class: "plain head-ring" }));
-  svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 3, class: "plain node" }));
+  if (isHead) svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 6.5, class: "plain head-ring" }));
+  svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 4.2, class: "plain node" }));
   return svg;
 }
 

@@ -615,6 +615,13 @@ export async function run(): Promise<void> {
       await act("selectRepo", shotRoot);
       await until((x) => x.root === shotRoot && x.commitCount > 0, "切到截图仓库");
       fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "截图用的改动\n");
+      // 造一批 IDEA 截图里那样的文件：先提交再改，有修改、删除、未跟踪
+      const demo = ["agent.ts", "AiService.java", "case-design.tsx", "execution.md", "catalog.json", "executor-v1.5.3.md", "command-palette.tsx"];
+      for (const f of demo) addCommit(fx.root, f, `add ${f}`);
+      for (const f of demo) if (f !== "executor-v1.5.3.md") fs.writeFileSync(path.join(fx.root, f), `${f} 改过\n`);
+      fs.rmSync(path.join(fx.root, "executor-v1.5.3.md"));
+      fs.writeFileSync(path.join(fx.root, "local-mcp.py"), "print(1)\n");
+      fs.writeFileSync(path.join(fx.root, "styles.css"), "a{}\n");
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       await vscode.commands.executeCommand("gitLogView.commit.focus");
       await vscode.commands.executeCommand("gitLogView.open");
@@ -625,10 +632,15 @@ export async function run(): Promise<void> {
       await sleep(1500);
       await sleep(1500);
       await screenshot("panel-dark");
+      await vscode.commands.executeCommand("gitLogView.commit.focus");
+      await api.changes.refresh();
+      await sleep(1200);
+      await screenshot("commit-ide-dark");
       const cfg = vscode.workspace.getConfiguration("workbench");
       await cfg.update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
       await sleep(1500);
       await screenshot("panel-light");
+      await screenshot("commit-ide-light");
       await cfg.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
     });
   }
