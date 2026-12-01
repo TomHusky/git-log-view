@@ -47,7 +47,7 @@ const RECOLOR = {
 // 自己画的图标：Material 的 TS 图标把 "ts" 镂空在方块右下角，不居中；IDEA 是居中的 "TS"，这里照 IDEA 画
 const CUSTOM = {
   typescript:
-    '<svg viewBox="0 0 32 32"><rect width="28" height="28" x="2" y="2" fill="#548cf4" rx="3.5"/><g fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10.8h8.4M11.2 10.8V22"/><path d="M25 12.4c-.9-1.7-5.3-1.8-5.3 1.1 0 3 5.8 1.7 5.8 4.8 0 3.1-4.8 3.1-5.9 1.3"/></g></svg>',
+    '<svg viewBox="0 0 32 32"><rect width="28" height="28" x="2" y="2" fill="#548cf4" rx="3.5"/><g fill="none" stroke="#d9e4fb" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10.8h8.4M11.2 10.8V22"/><path d="M25 12.4c-.9-1.7-5.3-1.8-5.3 1.1 0 3 5.8 1.7 5.8 4.8 0 3.1-4.8 3.1-5.9 1.3"/></g></svg>',
 };
 
 const iconsDir = path.join(pkgDir, "icons");
