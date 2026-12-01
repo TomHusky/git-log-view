@@ -78,6 +78,12 @@ export interface FileChange {
   oldPath?: string;
 }
 
+/** 多选提交时合并后的改动：from = 最早改动这个文件的提交的父提交（新增时为 null），to = 最后改动它的提交 */
+export interface RangeChange extends FileChange {
+  from: string | null;
+  to: string;
+}
+
 export interface CommitDetails {
   hash: string;
   parents: string[];
@@ -99,6 +105,7 @@ export type ToHost =
   | { type: "selectRepo"; root: string }
   | { type: "loadLog"; reqId: number; query: LogQuery; skip: number }
   | { type: "loadDetails"; reqId: number; hash: string; parentIndex: number }
+  | { type: "loadMulti"; reqId: number; commits: { hash: string; parent: string | null }[] }
   | { type: "openDiff"; hash: string; parent: string | null; change: FileChange }
   | { type: "openWorkingFile"; path: string }
   | { type: "copy"; text: string }
@@ -110,6 +117,7 @@ export type ToWebview =
   | { type: "repoState"; state: RepoState | null; reason: "init" | "changed" | "switched" }
   | { type: "logPage"; reqId: number; skip: number; page?: LogPage; error?: string }
   | { type: "details"; reqId: number; details?: CommitDetails; error?: string }
+  | { type: "multi"; reqId: number; files?: RangeChange[]; error?: string }
   | { type: "setFilter"; query: Partial<LogQuery> }
   | { type: "test"; action: string; arg?: unknown };
 

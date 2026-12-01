@@ -181,3 +181,84 @@ export function makeWorkRepo(root: string): void {
   run(["add", "-A"]);
   run(["commit", "-q", "-m", "init"]);
 }
+
+/** 截图用：分支多、来回合并的「真实感」仓库（feat/xxx 合到 develop、develop 合回 master、远程分支、标签）。 */
+export function makeBusyRepo(root: string): void {
+  fs.mkdirSync(root, { recursive: true });
+  const env = makeEnv(path.dirname(root));
+  let t = BASE_TIME + 86400 * 300;
+  let who = "luowj";
+  const run = (args: string[]): string =>
+    execFileSync("git", args, {
+      cwd: root,
+      env: {
+        ...env,
+        GIT_AUTHOR_NAME: who,
+        GIT_AUTHOR_EMAIL: `${who}@example.com`,
+        GIT_COMMITTER_NAME: who,
+        GIT_COMMITTER_EMAIL: `${who}@example.com`,
+        GIT_AUTHOR_DATE: `${t} +0800`,
+        GIT_COMMITTER_DATE: `${t} +0800`,
+      },
+    }).toString();
+  let n = 0;
+  const commit = (msg: string, by = "luowj"): void => {
+    who = by;
+    t += 1800;
+    n++;
+    const dir = path.join(root, "src", `m${n % 7}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `File${n}.java`), `class File${n} {}\n`);
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", msg]);
+  };
+  const merge = (branch: string, into: string, by = "luowj"): void => {
+    who = by;
+    t += 600;
+    run(["checkout", "-q", into]);
+    run(["merge", "-q", "--no-ff", branch, "-m", `Merge branch '${branch}' into ${into}`]);
+  };
+  run(["init", "-q", "-b", "master"]);
+  commit("init: 项目骨架", "yang.li");
+  commit("feat: 用户中心接口", "yang.li");
+  commit("fix: 登录态过期后跳转错误", "xuhaoyuan");
+  run(["branch", "develop"]);
+  const people = ["luowj", "yang.li", "ye xiaoqi", "xuhaoyuan", "mk"];
+  const subjects = [
+    "新增退款审核任务并记录执行日志",
+    "活动公告使用详情原始创建时间判断新旧",
+    "收窄 ES 同步账号范围并优化限速与续跑",
+    "解析金刚区来源并保留区域埋点 ID",
+    "租号王外挂预警只 @ 负责人",
+    "银联 H5 下单补传 clientIp 并记录日志",
+    "王者日租订单期间封号按整单时长结单",
+    "兼容 QQ 找回密码新版页面的手机号提取",
+    "补充多款游戏的 AI 售后退款规则",
+    "停止银联与有赞后端访问微信短链",
+  ];
+  for (let i = 0; i < 10; i++) {
+    const by = people[i % people.length];
+    const branch = i % 3 === 0 ? `fix/luowj/2026111${i}-fix-${i}` : `feat/${by.replace(/ /g, "")}/2026112${i}-feature-${i}`;
+    run(["checkout", "-q", i % 2 ? "develop" : "master"]);
+    run(["checkout", "-q", "-b", branch]);
+    commit(`${i % 3 === 0 ? "fix" : "feat"}(${by})：${subjects[i]}`, by);
+    if (i % 2 === 0) commit(`fix: ${subjects[i]}（补充单测）`, by);
+    run(["checkout", "-q", "master"]);
+    if (i % 4 === 1) commit(`chore: 调整配置 ${i}`, "mk");
+    if (i % 3 !== 2) merge(branch, "develop", by);
+    if (i % 4 === 3) merge("develop", "master", "yang.li");
+    if (i % 5 === 4) run(["tag", "-a", `v1.${i}`, "-m", `release 1.${i}`]);
+  }
+  run(["checkout", "-q", "master"]);
+  commit("fix: 三角洲行动登录受限和账号冻结售后校验", "yang.li");
+  // 远程分支：master / develop 和一半的功能分支
+  for (const ref of run(["for-each-ref", "--format=%(refname:short)", "refs/heads"]).trim().split("\n")) {
+    if (ref === "master" || ref === "develop" || ref.includes("-feature-") || ref.endsWith("-3")) {
+      run(["update-ref", `refs/remotes/origin/${ref}`, ref]);
+    }
+  }
+  run(["update-ref", "refs/remotes/origin/master", "master~1"]);
+  run(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master"]);
+  run(["remote", "add", "origin", path.join(path.dirname(root), "no-such-remote.git")]);
+  run(["branch", "-q", "--set-upstream-to=origin/master", "master"]);
+}

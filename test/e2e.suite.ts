@@ -9,6 +9,7 @@ import { BRANCH_ALL, BRANCH_HEAD } from "../src/shared/protocol";
 import { addCommit, type Fixture } from "./fixture";
 
 interface Report {
+  menu: { open: boolean; items: string[]; groups: string[]; selected: string | null; active: string | null };
   branches: { visible: boolean; rows: string[]; selected: string | null; current: string | null };
   layout: {
     width: number;
@@ -33,6 +34,8 @@ interface Report {
   error: string;
   status: string;
   selectedHash: string | null;
+  picked: number[];
+  multi: null | { commitCount: number; files: string[]; domFileRows: string[]; listRows: number; header: string };
   commits: { hash: string; subject: string; parents: string[] }[];
   graphRows: { col: number; width: number; segs: number }[];
   domRows: { i: number; subject: string; refs: string[]; paths: number; selected: boolean; top: string }[];
@@ -48,6 +51,8 @@ interface Report {
   toolbar: {
     branch: string;
     branchOptions: string[];
+    repoLabel: string | null;
+    repoFirst: boolean;
     author: string;
     path: string;
     follow: boolean;
@@ -93,7 +98,7 @@ async function screenshot(name: string): Promise<void> {
 const DEFAULT_QUERY = { branch: BRANCH_ALL, author: "", search: "", path: "", follow: false, since: "" };
 
 export async function run(): Promise<void> {
-  const fx = JSON.parse(process.env.GLV_FIXTURE!) as Fixture & { bulk: string };
+  const fx = JSON.parse(process.env.GLV_FIXTURE!) as Fixture & { bulk: string; busy: string };
   const ext = vscode.extensions.getExtension<GitLogViewApi>("local.git-log-view");
   assert.ok(ext, "扩展没加载");
   const api = await ext.activate();
@@ -206,6 +211,80 @@ export async function run(): Promise<void> {
     assert.equal(r.branches.selected, "所有分支");
   });
 
+  await step("下拉菜单：仓库在最左边；分支 / 日期 / 仓库菜单带分组、勾选、搜索，鼠标和键盘都能选；作者联想", async () => {
+    let r = await act("report");
+    assert.equal(r.toolbar.repoFirst, true, "仓库下拉应是过滤栏的第一个控件");
+    assert.equal(r.toolbar.repoLabel?.trim(), "alpha");
+    // 分支菜单：分组标题 + 当前项打勾
+    r = await act("openMenu", "branch");
+    assert.equal(r.menu.open, true);
+    assert.deepEqual(r.menu.groups, ["本地分支", "远程分支", "标签"]);
+    assert.deepEqual(r.menu.items, ["所有分支", "当前分支 (main)", "feature", "main", "old", "origin/main", "v1"]);
+    assert.equal(r.menu.selected, "所有分支");
+    assert.equal(r.menu.active, "所有分支", "键盘高亮从当前项开始");
+    // 搜索
+    r = await act("menuSearch", "fea");
+    assert.deepEqual(r.menu.items, ["feature"]);
+    r = await act("menuSearch", "");
+    // 键盘：↓ 一下再回车选「当前分支」
+    r = await act("menuKey", { key: "ArrowDown" });
+    assert.equal(r.menu.active, "当前分支 (main)");
+    r = await act("menuKey", { key: "Enter" });
+    assert.equal(r.menu.open, false, "选完菜单应关闭");
+    assert.equal(r.toolbar.branch, BRANCH_HEAD);
+    assert.equal(r.query.branch, BRANCH_HEAD);
+    // Esc 关闭、不改值
+    await act("openMenu", "branch");
+    r = await act("menuKey", { key: "Escape" });
+    assert.equal(r.menu.open, false);
+    assert.equal(r.toolbar.branch, BRANCH_HEAD);
+    // 鼠标点选一个分支
+    await act("openMenu", "branch");
+    r = await act("menuClick", "refs/heads/feature");
+    assert.equal(r.query.branch, "refs/heads/feature");
+    assert.deepEqual(r.commits.map((c) => c.subject), ["feat: tweak c", "feat: add c", "init: 初始化项目"]);
+    // 点菜单外面关闭
+    await act("openMenu", "branch");
+    r = await act("closeMenu");
+    assert.equal(r.menu.open, false);
+    // 日期菜单
+    r = await act("openMenu", "since");
+    assert.deepEqual(r.menu.items, ["全部时间", "最近 24 小时", "最近 7 天", "最近 30 天", "最近一年"]);
+    assert.equal(r.menu.selected, "全部时间");
+    r = await act("menuClick", "7.days.ago");
+    assert.equal(r.query.since, "7.days.ago");
+    assert.equal(r.commitCount, 0, "夹具提交都在 2025 年，最近 7 天里没有");
+    r = await act("setQuery", DEFAULT_QUERY);
+    assert.equal(r.commitCount, 7);
+    // 仓库菜单：每项带所在目录说明
+    r = await act("openMenu", "repo");
+    assert.deepEqual(r.menu.items.slice(0, 2), ["alpha", "bulk"]);
+    assert.equal(r.menu.selected, "alpha");
+    r = await act("closeMenu");
+    // 作者联想：输入 b 只剩 Bob，↓ 回车选中
+    r = await act("typeAuthor", "b");
+    assert.equal(r.menu.open, true);
+    assert.deepEqual(r.menu.items, ["Bob"]);
+    await act("authorKey", "ArrowDown");
+    r = await act("authorKey", "Enter");
+    assert.equal(r.menu.open, false);
+    assert.equal(r.query.author, "Bob");
+    assert.equal(r.toolbar.author, "Bob");
+    assert.deepEqual(r.commits.map((c) => c.subject), ["feat: tweak c", "feat: add c"]);
+    r = await act("setQuery", DEFAULT_QUERY);
+    assert.equal(r.commitCount, 7);
+    if (process.env.GLV_SHOT_DIR) {
+      await act("openMenu", "branch");
+      await sleep(600);
+      await screenshot("menu-branch");
+      await act("closeMenu");
+      await act("openMenu", "repo");
+      await sleep(600);
+      await screenshot("menu-repo");
+      await act("closeMenu");
+    }
+  });
+
   await step("加载默认仓库的全部提交、分支图、引用标签、仓库下拉", async () => {
     const r = await until((x) => x.commitCount === 7 && x.details !== null, "默认仓库加载完");
     assert.equal(r.root, fx.root);
@@ -285,6 +364,59 @@ export async function run(): Promise<void> {
     assert.ok(r.details!.domFileRows.some((t) => t.startsWith("▸ dir")));
     assert.ok(!r.details!.domFileRows.some((t) => t.includes("b.txt")), "折叠后不应显示目录里的文件");
     await act("toggleDir", "dir");
+  });
+
+  await step("多选提交：Shift 连选 / Cmd 点选 / Shift+方向键，右侧显示合起来的改动，双击看最早到最后的差异", async () => {
+    const short = (subject: string): string => hashOf(subject).slice(0, 7);
+    const init = short("init: 初始化项目");
+    await act("click", { i: 1, mode: "single" });
+    let r = await act("click", { i: 3, mode: "range" });
+    assert.deepEqual(r.picked, [1, 2, 3]);
+    assert.match(r.status, /已选中 3 个/);
+    assert.equal(r.domRows.filter((d) => d.selected).length, 3, "三行都应高亮");
+    const m1 = (await until((x) => x.multi?.commitCount === 3, "合并所选提交的改动")).multi!;
+    assert.deepEqual(m1.files, [
+      `D dir/b.txt ${init}..${short("chore: remove b")}`, // 先改后删：合起来是删除
+      `A dir/sub/c.txt -..${short("Merge branch 'feature'")}`,
+      `R a.txt -> renamed.txt ${init}..${short("refactor: rename a")}`,
+    ]);
+    assert.match(m1.header, /3 个提交，共 3 个文件/);
+    assert.equal(m1.listRows, 3, "右下角列出三个提交");
+    // 再 Cmd 点选 0 号，再 Cmd 点掉 2 号（合并提交）
+    r = await act("click", { i: 0, mode: "toggle" });
+    assert.deepEqual(r.picked, [0, 1, 2, 3]);
+    r = await act("click", { i: 2, mode: "toggle" });
+    assert.deepEqual(r.picked, [0, 1, 3]);
+    r = await until((x) => x.multi?.commitCount === 3 && x.multi.files.length === 3 && x.multi.files.some((f) => f.includes("img.bin")), "加选后重新合并");
+    assert.deepEqual(r.multi!.files.map((f) => f.split(" ")[1]), ["dir/b.txt", "img.bin", "a.txt"]);
+    // 双击：删除的文件，左边是选区最早改动之前的版本，右边为空
+    await act("openFile", "dir/b.txt");
+    let diff = await activeDiff("b.txt");
+    assert.equal(diff.tab.label, `b.txt (${init} ↔ ${short("chore: remove b")})`.replace(init, hashOf("init: 初始化项目").slice(0, 8)).replace(short("chore: remove b"), hashOf("chore: remove b").slice(0, 8)));
+    assert.equal(await text(diff.input.original), "b1\n", "应是 init 时的版本，不是 refactor 改过之后的");
+    assert.equal(await text(diff.input.modified), "");
+    await act("openFile", "renamed.txt");
+    diff = await activeDiff("renamed.txt");
+    assert.equal(await text(diff.input.original), fx.aOld);
+    assert.equal(await text(diff.input.modified), fx.aNew);
+    // 键盘：普通选中后 Shift+↑ 连选，不带 Shift 的方向键回到单选
+    await act("select", 3);
+    await act("key", { key: "ArrowUp", shift: true });
+    r = await act("key", { key: "ArrowUp", shift: true });
+    assert.deepEqual(r.picked, [1, 2, 3]);
+    r = await act("key", { key: "ArrowDown", shift: true });
+    assert.deepEqual(r.picked, [2, 3], "反方向收缩选区");
+    r = await act("key", { key: "ArrowDown" });
+    assert.deepEqual(r.picked, [3]);
+    r = await until((x) => x.multi === null && x.details?.hash === hashOf("refactor: rename a"), "回到单个提交的详情");
+    assert.deepEqual(r.details?.files, ["M dir/b.txt", "R a.txt -> renamed.txt"]);
+    // Shift 点选最旧和最新：全选 7 个
+    await act("click", { i: 0, mode: "single" });
+    r = await act("click", { i: 6, mode: "range" });
+    assert.equal(r.picked.length, 7);
+    r = await until((x) => x.multi?.commitCount === 7, "全选");
+    assert.ok(r.multi!.files.some((f) => f.includes("img.bin")) && r.multi!.files.some((f) => f.includes("renamed.txt")));
+    await act("click", { i: 0, mode: "single" });
   });
 
   await step("拖到侧栏：上下排布、过滤栏收起、去掉作者列和分支树；拖回底部面板恢复", async () => {
@@ -442,13 +574,18 @@ export async function run(): Promise<void> {
 
   if (process.env.GLV_SHOT_DIR) {
     await step("截图：底部面板 + 左侧提交视图（深色 / 浅色）", async () => {
-      await act("selectRepo", fx.root);
-      await until((x) => x.root === fx.root && x.commitCount > 0, "切回 alpha");
+      const shotRoot = fx.busy || fx.root;
+      await act("selectRepo", shotRoot);
+      await until((x) => x.root === shotRoot && x.commitCount > 0, "切到截图仓库");
       fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "截图用的改动\n");
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       await vscode.commands.executeCommand("gitLogView.changes.focus");
       await vscode.commands.executeCommand("gitLogView.open");
-      await act("select", 4);
+      // 面板放大，接近平时看日志的样子
+      await vscode.commands.executeCommand("workbench.action.toggleMaximizedPanel");
+      await act("click", { i: 1, mode: "single" });
+      await act("click", { i: 4, mode: "range" });
+      await sleep(1500);
       await sleep(1500);
       await screenshot("panel-dark");
       const cfg = vscode.workspace.getConfiguration("workbench");

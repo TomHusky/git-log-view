@@ -4,15 +4,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { runTests } from "@vscode/test-electron";
-import { makeBulkRepo, makeFixtureRepo, tmpDir } from "./fixture";
+import { makeBulkRepo, makeBusyRepo, makeFixtureRepo, tmpDir } from "./fixture";
 
 async function main(): Promise<void> {
   const base = tmpDir("glv-e2e-");
   const fx = makeFixtureRepo(path.join(base, "alpha"));
   const bulk = path.join(base, "bulk");
   makeBulkRepo(bulk, 1000);
+  // 截图时再加一个分支多、来回合并的仓库，看真实效果
+  const busy = process.env.SHOT_DIR ? path.join(base, "funny-games") : "";
+  if (busy) makeBusyRepo(busy);
   const workspace = path.join(base, "test.code-workspace");
-  fs.writeFileSync(workspace, JSON.stringify({ folders: [{ path: fx.root }, { path: bulk }] }));
+  const folders = [{ path: fx.root }, { path: bulk }, ...(busy ? [{ path: busy }] : [])];
+  fs.writeFileSync(workspace, JSON.stringify({ folders }));
 
   const candidates = [process.env.VSCODE_PATH, "/Applications/Visual Studio Code.app/Contents/MacOS/Code"];
   const vscodeExecutablePath = candidates.find((p) => p && fs.existsSync(p));
@@ -34,7 +38,7 @@ async function main(): Promise<void> {
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(__dirname, "e2e.suite.js"),
     extensionTestsEnv: {
-      GLV_FIXTURE: JSON.stringify({ ...fx, bulk }),
+      GLV_FIXTURE: JSON.stringify({ ...fx, bulk, busy }),
       GLV_SHOT_DIR: shotDir ?? "",
       GLV_CDP_PORT: cdpPort,
       // 扩展里会真的提交：不受用户全局 git 配置（签名、钩子）影响

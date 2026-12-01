@@ -1,15 +1,15 @@
-/* Git Log 面板。颜色全部取 VS Code 主题变量，深浅色主题自动跟随。 */
+/* Git Log 面板。颜色全部取 VS Code 主题变量，深浅色主题自动跟随；版式参考 IDEA 的 Git → Log。 */
 
 :root {
-  /* 分支图调色板：前 5 个是 VS Code 自带 Source Control Graph 的主题色，后 3 个补足 */
+  /* 分支图调色板：VS Code 自带 Source Control Graph 的主题色为主（把偏暗的棕色换成橙色），后 3 个补足 */
   --g0: var(--vscode-scmGraph-foreground1, #ffb000);
   --g1: var(--vscode-scmGraph-foreground2, #dc267f);
-  --g2: var(--vscode-scmGraph-foreground3, #994f00);
+  --g2: var(--vscode-charts-orange, #d18616);
   --g3: var(--vscode-scmGraph-foreground4, #40b0a6);
   --g4: var(--vscode-scmGraph-foreground5, #b66dff);
   --g5: var(--vscode-charts-blue, #3794ff);
   --g6: var(--vscode-charts-green, #89d185);
-  --g7: var(--vscode-charts-red, #f14c4c);
+  --g7: var(--vscode-scmGraph-foreground3, #c27a2c);
 
   --ref-local: var(--vscode-scmGraph-historyItemRefColor, #59a4f9);
   --ref-remote: var(--vscode-scmGraph-historyItemRemoteRefColor, #b180d7);
@@ -19,6 +19,7 @@
   --row-h: 22px;
   --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
   --muted: var(--vscode-descriptionForeground);
+  --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
 }
 
 * {
@@ -37,6 +38,7 @@ body {
   color: var(--vscode-foreground);
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size, 13px);
+  -webkit-font-smoothing: antialiased;
 }
 
 #app {
@@ -45,14 +47,69 @@ body {
   height: 100%;
 }
 
+/* 和 VS Code 一样的细滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+/* 线框小图标 */
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.twisty {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--vscode-icon-foreground, var(--muted));
+}
+
+.twisty .icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.1s;
+}
+
+.twisty.open .icon {
+  transform: rotate(90deg);
+}
+
 /* ------------------------------------------------------------ 过滤栏 */
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  padding: 4px 8px;
+  gap: 2px 4px;
+  padding: 4px 8px 4px 6px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }
@@ -61,37 +118,18 @@ body {
   flex: 1;
 }
 
-.field {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.field-label {
-  color: var(--muted);
-}
-
-input[type="text"],
-select {
-  height: 22px;
+input[type="text"] {
+  height: 24px;
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-dropdown-border, transparent));
-  border-radius: 2px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 4px;
   font: inherit;
-  padding: 0 4px;
+  padding: 0 6px;
   outline: none;
 }
 
-select {
-  color: var(--vscode-dropdown-foreground);
-  background: var(--vscode-dropdown-background);
-  border-color: var(--vscode-dropdown-border, transparent);
-  max-width: 220px;
-}
-
-input[type="text"]:focus,
-select:focus {
+input[type="text"]:focus {
   border-color: var(--vscode-focusBorder);
 }
 
@@ -99,44 +137,315 @@ input::placeholder {
   color: var(--vscode-input-placeholderForeground);
 }
 
+/* 带放大镜的搜索框 */
+.search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.search-box > .icon {
+  position: absolute;
+  left: 7px;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.search-box > input {
+  padding-left: 26px;
+}
+
 input.search {
-  width: 180px;
+  width: 220px;
+  margin-right: 6px;
+}
+
+/* 其余过滤项做成扁平的「标签 + 值」，悬停才有底色（IDEA 的 Branch: / User / Date / Paths） */
+.field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 0 0 6px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+.field:hover {
+  background: var(--hover);
+}
+
+.field-label {
+  margin-right: 1px;
+}
+
+.f-author .field-label,
+.f-since .field-label,
+.f-path .field-label {
+  display: none;
+}
+
+.field > input[type="text"] {
+  height: 22px;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border-color: transparent;
+}
+
+.field > input[type="text"]:focus {
+  background: var(--vscode-input-background);
+  border-color: var(--vscode-focusBorder);
+}
+
+/* 设了值的过滤项用链接色，一眼看出哪些在生效 */
+.field.active > .dd,
+.field.active > input[type="text"] {
+  color: var(--vscode-textLink-foreground);
+}
+
+/* ------------------------------------------------------------ 下拉按钮 */
+
+.dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: 260px;
+  padding: 0 4px 0 6px;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.dd:hover,
+.dd[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.dd:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.dd-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dd-caret {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.12s;
+}
+
+.dd[aria-expanded="true"] .dd-caret {
+  transform: rotate(180deg);
+}
+
+.dd > .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--vscode-icon-foreground, var(--muted));
+}
+
+/* 仓库：最左边，像 IDEA 的项目切换，带边框、字加粗 */
+.dd.repo {
+  max-width: 220px;
+  margin-right: 6px;
+  font-weight: 600;
+  border-color: var(--border);
+}
+
+.dd.repo:hover {
+  border-color: var(--vscode-focusBorder);
+}
+
+.dd.compare {
+  height: 20px;
+  padding-left: 4px;
+  color: var(--muted);
+  font-size: 0.95em;
+}
+
+/* ------------------------------------------------------------ 弹出菜单（下拉、作者联想） */
+
+.menu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  background: var(--vscode-menu-background, var(--vscode-dropdown-background, var(--vscode-editorWidget-background)));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, var(--border)));
+  border-radius: 6px;
+  box-shadow: 0 6px 20px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+  outline: none;
+}
+
+.menu-search {
+  flex: none;
+  width: 100%;
+  margin: 0 0 4px;
+  height: 26px;
+}
+
+.menu-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.menu-group {
+  padding: 8px 8px 3px;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.menu-group:first-child {
+  padding-top: 4px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px 0 2px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.menu-item.active {
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground, inherit));
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+}
+
+.menu-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.menu-check-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-item.selected .menu-label {
+  font-weight: 600;
+}
+
+.menu-hint {
+  flex: none;
+  max-width: 45%;
+  padding-left: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.menu-item.active .menu-hint {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.menu-empty {
+  padding: 8px 10px;
+  color: var(--muted);
 }
 
 input.author {
-  width: 110px;
+  width: 84px;
 }
 
 input.path {
-  width: 160px;
+  width: 130px;
 }
 
 .follow {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  padding: 0 4px;
   color: var(--muted);
 }
 
 .follow[hidden],
-button[hidden],
-select[hidden] {
+button[hidden] {
   display: none;
 }
 
 button {
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   font: inherit;
   color: var(--vscode-button-secondaryForeground);
   background: var(--vscode-button-secondaryBackground);
   border: none;
-  border-radius: 2px;
+  border-radius: 4px;
   cursor: pointer;
 }
 
 button:hover {
   background: var(--vscode-button-secondaryHoverBackground);
+}
+
+button.clear {
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+}
+
+button.clear:hover {
+  background: var(--hover);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  background: transparent;
+}
+
+.icon-btn:hover {
+  background: var(--hover);
+}
+
+.icon-btn.on {
+  color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground));
+  background: var(--vscode-inputOption-activeBackground, var(--hover));
 }
 
 /* ------------------------------------------------------------ 主区域 */
@@ -193,7 +502,7 @@ button:hover {
 }
 
 .narrow .toolbar {
-  gap: 4px 6px;
+  gap: 4px;
   padding: 4px 6px;
 }
 
@@ -202,19 +511,25 @@ button:hover {
   display: none;
 }
 
-.narrow input.search {
+.narrow .search-box {
   flex: 1 1 80px;
-  width: auto;
   min-width: 0;
+}
+
+.narrow input.search {
+  width: 100%;
+  min-width: 0;
+  margin-right: 0;
 }
 
 .narrow .field {
   flex: 1 1 40%;
   min-width: 0;
+  padding-left: 0;
 }
 
 .narrow .field > input,
-.narrow .field > select {
+.narrow .field > .dd {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
@@ -247,10 +562,11 @@ button:hover {
   display: none;
 }
 
-.narrow select.repo {
+.narrow .dd.repo {
   order: -1;
   flex: 1 1 100%;
   max-width: none;
+  margin-right: 0;
 }
 
 .narrow .main {
@@ -277,28 +593,19 @@ button:hover {
   cursor: row-resize;
 }
 
-.narrow .files-header select {
+.narrow .files-header .dd {
   min-width: 0;
   max-width: 70%;
 }
 
 /* ------------------------------------------------------------ 提交列表 */
 
-.list-header,
 .row {
   display: flex;
   align-items: center;
   height: var(--row-h);
   line-height: var(--row-h);
   white-space: nowrap;
-}
-
-.list-header {
-  flex: none;
-  padding: 0 8px 0 4px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  font-size: 0.92em;
 }
 
 .c-subject {
@@ -311,16 +618,16 @@ button:hover {
 
 .c-author {
   flex: none;
-  width: 130px;
-  padding-left: 10px;
+  width: 120px;
+  padding-left: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .c-date {
   flex: none;
-  width: 128px;
-  padding-left: 10px;
+  width: 132px;
+  padding-left: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -358,7 +665,7 @@ button:hover {
 }
 
 .compact .ref {
-  max-width: 110px;
+  max-width: 120px;
 }
 
 .list-scroll {
@@ -367,6 +674,7 @@ button:hover {
   overflow-y: auto;
   overflow-x: hidden;
   outline: none;
+  user-select: none; /* Shift 点选时不要选中文字 */
 }
 
 .list-spacer {
@@ -377,7 +685,7 @@ button:hover {
   position: absolute;
   left: 0;
   right: 0;
-  padding: 0 8px 0 4px;
+  padding: 0 10px 0 6px;
   cursor: default;
 }
 
@@ -405,9 +713,10 @@ button:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-left: 2px;
+  padding-left: 8px;
 }
 
+/* 合并提交淡一点（IDEA 也是） */
 .row.merge .subject {
   color: var(--muted);
 }
@@ -418,7 +727,7 @@ button:hover {
 
 .list-status {
   flex: none;
-  padding: 2px 8px;
+  padding: 3px 10px;
   color: var(--muted);
   border-top: 1px solid var(--border);
   font-size: 0.92em;
@@ -440,73 +749,83 @@ svg.graph {
 
 svg.graph path {
   fill: none;
-  stroke-width: 1.6;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
 }
 
-svg.graph circle {
-  stroke: none;
+svg.graph circle.node {
+  fill: currentColor;
 }
 
-svg.graph circle.head {
-  stroke: var(--vscode-foreground);
+svg.graph circle.head-ring {
+  fill: none;
+  stroke: currentColor;
   stroke-width: 1.5;
 }
 
-svg.graph circle.plain {
-  fill: var(--muted);
+svg.graph .plain {
+  color: var(--muted);
 }
 
-path.g0 { stroke: var(--g0); }
-path.g1 { stroke: var(--g1); }
-path.g2 { stroke: var(--g2); }
-path.g3 { stroke: var(--g3); }
-path.g4 { stroke: var(--g4); }
-path.g5 { stroke: var(--g5); }
-path.g6 { stroke: var(--g6); }
-path.g7 { stroke: var(--g7); }
-circle.g0 { fill: var(--g0); }
-circle.g1 { fill: var(--g1); }
-circle.g2 { fill: var(--g2); }
-circle.g3 { fill: var(--g3); }
-circle.g4 { fill: var(--g4); }
-circle.g5 { fill: var(--g5); }
-circle.g6 { fill: var(--g6); }
-circle.g7 { fill: var(--g7); }
+.g0 { color: var(--g0); }
+.g1 { color: var(--g1); }
+.g2 { color: var(--g2); }
+.g3 { color: var(--g3); }
+.g4 { color: var(--g4); }
+.g5 { color: var(--g5); }
+.g6 { color: var(--g6); }
+.g7 { color: var(--g7); }
 
-/* ------------------------------------------------------------ 引用标签 */
+/* ------------------------------------------------------------ 引用标签：彩色小标签图标 + 灰字（IDEA 的样子） */
 
 .refs {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 55%;
   margin-left: auto;
-  padding-left: 8px;
+  padding-left: 14px;
+  overflow: hidden;
 }
 
 .ref {
   --c: var(--ref-local);
-  display: inline-block;
-  height: 16px;
-  line-height: 14px;
-  padding: 0 5px;
-  border: 1px solid var(--c);
-  border-radius: 3px;
-  color: var(--c);
-  background: color-mix(in srgb, var(--c) 14%, transparent);
-  font-size: 0.88em;
-  max-width: 200px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 56px;
+  max-width: 260px;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.ref-icon {
+  width: 13px;
+  height: 13px;
+  stroke: var(--c);
+  stroke-width: 1.4;
+}
+
+.ref-text {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ref-current {
   --c: var(--ref-current);
-  font-weight: 600;
+}
+
+.ref-current .ref-text,
+.ref-detached .ref-text {
+  color: var(--vscode-foreground);
 }
 
 .ref-detached {
   --c: var(--ref-current);
-  font-weight: 600;
 }
 
 .ref-remote {
@@ -521,8 +840,9 @@ circle.g7 { fill: var(--g7); }
   --c: var(--muted);
 }
 
-.list-scroll:focus .row.selected .ref {
-  --c: var(--vscode-list-activeSelectionForeground, currentColor);
+.list-scroll:focus .row.selected .ref,
+.list-scroll:focus .row.selected .ref-text {
+  color: inherit;
 }
 
 /* ------------------------------------------------------------ 变更文件 */
@@ -532,16 +852,10 @@ circle.g7 { fill: var(--g7); }
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 23px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 10px;
   color: var(--muted);
   border-bottom: 1px solid var(--border);
-  font-size: 0.92em;
-}
-
-.files-header select {
-  height: 18px;
-  font-size: 0.95em;
 }
 
 .files {
@@ -549,7 +863,7 @@ circle.g7 { fill: var(--g7); }
   min-height: 40px;
   overflow: auto;
   outline: none;
-  padding: 2px 0;
+  padding: 3px 0;
 }
 
 .file-row {
@@ -557,7 +871,7 @@ circle.g7 { fill: var(--g7); }
   align-items: center;
   gap: 4px;
   height: var(--row-h);
-  padding-right: 6px;
+  padding-right: 8px;
   white-space: nowrap;
   cursor: default;
 }
@@ -575,11 +889,10 @@ circle.g7 { fill: var(--g7); }
   color: var(--vscode-list-activeSelectionForeground, inherit);
 }
 
-.twisty {
-  flex: none;
-  width: 12px;
-  text-align: center;
-  color: var(--muted);
+.folder-icon,
+.file-icon {
+  color: var(--vscode-icon-foreground, var(--muted));
+  opacity: 0.85;
 }
 
 .dirname {
@@ -588,17 +901,10 @@ circle.g7 { fill: var(--g7); }
 }
 
 .file-row .count {
-  color: var(--muted);
-  font-size: 0.85em;
-  margin-left: 4px;
-}
-
-.status {
   flex: none;
-  width: 14px;
-  text-align: center;
-  font-weight: 600;
+  color: var(--muted);
   font-size: 0.88em;
+  margin-left: 6px;
 }
 
 .fname {
@@ -611,6 +917,25 @@ circle.g7 { fill: var(--g7); }
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.9em;
+  margin-left: 4px;
+}
+
+/* 行尾：悬停出现的「打开」+ 状态字母（VS Code 源代码管理里的样子） */
+.trail {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding-left: 8px;
+}
+
+.status {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.85em;
 }
 
 .s-A .status, .s-A .fname { color: var(--vscode-gitDecoration-addedResourceForeground, #81b88b); }
@@ -626,8 +951,7 @@ circle.g7 { fill: var(--g7); }
 }
 
 .open-file {
-  margin-left: auto;
-  height: 17px;
+  height: 18px;
   padding: 0 6px;
   font-size: 0.85em;
   visibility: hidden;
@@ -638,7 +962,7 @@ circle.g7 { fill: var(--g7); }
 }
 
 .placeholder {
-  padding: 10px;
+  padding: 10px 12px;
   color: var(--muted);
 }
 
@@ -648,51 +972,59 @@ circle.g7 { fill: var(--g7); }
   flex: 1 1 42%;
   min-height: 40px;
   overflow: auto;
-  padding: 8px 10px;
+  padding: 10px 12px;
+  line-height: 1.5;
 }
 
 .msg-subject {
   font-weight: 600;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   word-break: break-word;
 }
 
 .msg-body {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
+  color: var(--vscode-foreground);
+  opacity: 0.9;
 }
 
 .meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   margin-top: 8px;
-  color: var(--muted);
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 
 .meta-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px;
+  gap: 4px 6px;
 }
 
 .meta-label {
   flex: none;
-  min-width: 4.5em;
+  min-width: 5em;
+  color: var(--muted);
 }
 
 .meta .refs {
+  max-width: none;
   margin-left: 0;
   padding-left: 0;
   flex-wrap: wrap;
+  overflow: visible;
 }
 
 a.hash {
   color: var(--vscode-textLink-foreground);
   font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.95em;
   cursor: pointer;
   word-break: break-all;
 }
@@ -731,21 +1063,20 @@ a.hash:hover {
   background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
 }
 
-.branches-toggle.on {
-  color: var(--vscode-inputOption-activeForeground, inherit);
-  background: var(--vscode-inputOption-activeBackground, var(--vscode-button-secondaryHoverBackground));
-  outline: 1px solid var(--vscode-inputOption-activeBorder, transparent);
-  outline-offset: -1px;
-}
-
 .narrow .branches-toggle {
   display: none;
 }
 
-input.branch-search {
+.branch-search-box {
+  display: flex;
   flex: none;
-  margin: 4px 6px;
-  width: auto;
+  margin: 6px 8px 4px;
+}
+
+.branch-search-box > input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
 }
 
 .branch-tree {
@@ -783,7 +1114,7 @@ input.branch-search {
 .b-icon {
   flex: none;
   fill: none;
-  stroke: var(--muted);
+  stroke: var(--vscode-icon-foreground, var(--muted));
   stroke-width: 1.3;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -795,8 +1126,16 @@ input.branch-search {
   stroke-width: 0.8;
 }
 
-.b-ref .b-icon {
+.t-head .b-icon:not(.star) {
   stroke: var(--ref-local);
+}
+
+.t-remote .b-icon:not(.star) {
+  stroke: var(--ref-remote);
+}
+
+.t-tag .b-icon:not(.star) {
+  stroke: var(--ref-tag);
 }
 
 .b-row.current .b-icon:not(.star) {
@@ -805,11 +1144,6 @@ input.branch-search {
 
 .b-row.current .b-name {
   color: var(--ref-current);
-  font-weight: 600;
-}
-
-.b-group .b-name {
-  font-weight: 600;
 }
 
 .b-name {
@@ -819,7 +1153,8 @@ input.branch-search {
 
 .b-dim {
   color: var(--muted);
-  font-size: 0.9em;
+  font-size: 0.88em;
+  margin-left: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -828,7 +1163,7 @@ input.branch-search {
 .b-out,
 .b-gone {
   flex: none;
-  font-size: 0.85em;
+  font-size: 0.88em;
 }
 
 .b-in {
@@ -842,4 +1177,49 @@ input.branch-search {
 .b-gone {
   color: var(--muted);
   font-style: italic;
+}
+
+/* ------------------------------------------------------------ 多选提交时的清单 */
+
+.multi-hint {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.multi-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.multi-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 20px;
+  white-space: nowrap;
+}
+
+.multi-row.merge .multi-subject {
+  color: var(--muted);
+}
+
+.multi-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.multi-author,
+.multi-date {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.multi-author {
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

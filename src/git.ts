@@ -13,6 +13,7 @@ import {
   type FileStatus,
   type LogPage,
   type LogQuery,
+  type RangeChange,
   type Ref,
   type WorkingChange,
   type WorkingStatus,
@@ -326,6 +327,69 @@ export async function getCommitDetails(root: string, hash: string, parentIndex: 
     comparedTo,
     files,
   };
+}
+
+// ---------------------------------------------------------------- 多选提交
+
+/**
+ * 把几个提交（从旧到新）各自的改动合成一份：同一个文件只出现一次，
+ * 新增后又删掉的不出现，改了名的跟着新名字走、保留最初的旧名。
+ */
+export function combineChanges(perCommit: { hash: string; parent: string | null; files: FileChange[] }[]): RangeChange[] {
+  const map = new Map<string, RangeChange>();
+  for (const c of perCommit) {
+    for (const f of c.files) {
+      const key = f.status === "R" && f.oldPath ? f.oldPath : f.path;
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(f.path, { ...f, from: f.status === "A" ? null : c.parent, to: c.hash });
+        continue;
+      }
+      map.delete(key);
+      prev.to = c.hash;
+      if (f.status === "D") {
+        if (prev.status === "A") continue; // 范围内新增又删除：等于没有
+        prev.status = "D";
+        if (prev.oldPath) {
+          // 先改名再删：对应的是改名前的那个文件
+          prev.path = prev.oldPath;
+          delete prev.oldPath;
+        }
+      } else if (f.status === "R") {
+        if (prev.status !== "A") {
+          prev.oldPath = prev.oldPath ?? key;
+          prev.status = "R";
+        }
+        prev.path = f.path;
+      } else if (prev.status === "D") {
+        prev.status = "M"; // 删了又加回来
+      } else if (prev.status !== "A" && prev.status !== "R") {
+        prev.status = "M";
+      }
+      map.set(prev.path, prev);
+    }
+  }
+  return [...map.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** 选中的几个提交（列表顺序，新的在前）合起来改了哪些文件；合并提交按第一父提交算。 */
+export async function getMultiDetails(root: string, commits: { hash: string; parent: string | null }[]): Promise<RangeChange[]> {
+  const oldestFirst = [...commits].reverse();
+  const per: { hash: string; parent: string | null; files: FileChange[] }[] = new Array(oldestFirst.length);
+  let next = 0;
+  // 同时最多 8 个 git 进程，选几百个提交也不会把机器拖慢
+  const worker = async (): Promise<void> => {
+    while (next < oldestFirst.length) {
+      const i = next++;
+      const { hash, parent } = oldestFirst[i];
+      const args = parent
+        ? ["diff-tree", "-r", "-M", "-z", "--no-commit-id", "--name-status", parent, hash]
+        : ["diff-tree", "-r", "-M", "-z", "--no-commit-id", "--name-status", "--root", hash];
+      per[i] = { hash, parent, files: parseNameStatus(await git(root, args)) };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, oldestFirst.length) }, worker));
+  return combineChanges(per);
 }
 
 /** 读某个版本的文件内容；文件在该版本不存在时返回空。 */

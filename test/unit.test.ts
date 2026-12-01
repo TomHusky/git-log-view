@@ -3,10 +3,12 @@ import * as path from "node:path";
 import { test } from "node:test";
 import * as fs from "node:fs";
 import {
+  combineChanges,
   commitChanges,
   getCommitDetails,
   getHead,
   getLogPage,
+  getMultiDetails,
   getRefs,
   getStatus,
   git,
@@ -90,6 +92,25 @@ test("分支图：两个分支顶端 + 空出来的道会被复用", () => {
   );
   assert.equal(rows[3].width, 1);
   assertContinuous(rows.slice(0, 3));
+});
+
+test("分支图：中间的泳道结束后，右边的泳道斜着左移补位（不留空道）", () => {
+  const rows = build([
+    ["T1", ["a"]], // 道 0
+    ["T2", ["b"]], // 道 1
+    ["T3", ["c"]], // 道 2
+    ["b", []], // 道 1 在这里结束
+    ["c", ["a"]], // 道 2 应已左移到 1
+    ["a", []],
+  ]);
+  assert.deepEqual(
+    rows.map((r) => r.col),
+    [0, 1, 2, 1, 1, 0],
+  );
+  // b 那一行：道 2 斜着移到 1
+  assert.ok(rows[3].segs.some((s) => s.x1 === 2 && s.y1 === 0 && s.x2 === 1 && s.y2 === 1), JSON.stringify(rows[3].segs));
+  assert.equal(rows[4].width, 2);
+  assertContinuous(rows);
 });
 
 test("分支图：随机 DAG 上边界始终连续、所有泳道最终收尾", () => {
@@ -421,4 +442,38 @@ test("提交：合并冲突时整体提交成合并提交；还有冲突标记�
   assert.equal(await show(root, "HEAD:a.txt"), "resolved\n");
   assert.equal(await show(root, "HEAD:b.txt"), "b2\n");
   assert.deepEqual(await getStatus(root), []);
+});
+
+test("多选提交：改动合并（多次修改一次、增后删抵消、改名跟到新名、删了又加回）", async () => {
+  const out = combineChanges([
+    { hash: "c1", parent: "p0", files: [{ status: "A", path: "new.txt" }, { status: "M", path: "a.txt" }, { status: "M", path: "keep.txt" }] },
+    { hash: "c2", parent: "c1", files: [{ status: "M", path: "a.txt" }, { status: "R", path: "b2.txt", oldPath: "b.txt" }, { status: "D", path: "gone.txt" }] },
+    { hash: "c3", parent: "c2", files: [{ status: "D", path: "new.txt" }, { status: "M", path: "b2.txt" }, { status: "A", path: "gone.txt" }] },
+  ]);
+  assert.deepEqual(out, [
+    { status: "M", path: "a.txt", from: "p0", to: "c2" },
+    { status: "R", path: "b2.txt", oldPath: "b.txt", from: "c1", to: "c3" },
+    { status: "M", path: "gone.txt", from: "c1", to: "c3" },
+    { status: "M", path: "keep.txt", from: "p0", to: "c1" },
+  ]);
+  // 先改名再删除：对应改名前的文件
+  assert.deepEqual(
+    combineChanges([
+      { hash: "c1", parent: "p0", files: [{ status: "R", path: "n.txt", oldPath: "o.txt" }] },
+      { hash: "c2", parent: "c1", files: [{ status: "D", path: "n.txt" }] },
+    ]),
+    [{ status: "D", path: "o.txt", from: "p0", to: "c2" }],
+  );
+  // 真实仓库：选 refactor（改名 + 改 b）和 chore（删 b）
+  const files = await getMultiDetails(fx.root, [
+    { hash: fx.h["chore: remove b"], parent: fx.h["Merge branch 'feature'"] },
+    { hash: fx.h["refactor: rename a"], parent: fx.h["init: 初始化项目"] },
+  ]);
+  assert.deepEqual(
+    files.map((f) => `${f.status} ${f.oldPath ? f.oldPath + " -> " : ""}${f.path} ${f.from?.slice(0, 7)}..${f.to.slice(0, 7)}`),
+    [
+      `D dir/b.txt ${fx.h["init: 初始化项目"].slice(0, 7)}..${fx.h["chore: remove b"].slice(0, 7)}`,
+      `R a.txt -> renamed.txt ${fx.h["init: 初始化项目"].slice(0, 7)}..${fx.h["refactor: rename a"].slice(0, 7)}`,
+    ],
+  );
 });

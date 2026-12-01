@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { getCommitDetails, getHead, getLogPage, getRefs, getUserName } from "./git";
+import { getCommitDetails, getHead, getLogPage, getMultiDetails, getRefs, getUserName } from "./git";
 import { RepoManager } from "./repos";
 import { revUri } from "./revisionFs";
 import { BRANCH_HEAD, type LogQuery, type RepoState, type ToHost, type ToWebview } from "./shared/protocol";
@@ -216,6 +216,17 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
           this.post({ type: "details", reqId: m.reqId, details });
         } catch (e) {
           this.post({ type: "details", reqId: m.reqId, error: (e as Error).message });
+        }
+        break;
+      }
+      case "loadMulti": {
+        const root = this.root;
+        if (!root) return;
+        try {
+          const files = await getMultiDetails(root, m.commits);
+          this.post({ type: "multi", reqId: m.reqId, files });
+        } catch (e) {
+          this.post({ type: "multi", reqId: m.reqId, error: (e as Error).message });
         }
         break;
       }

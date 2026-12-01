@@ -5,6 +5,7 @@
 // 列表是虚拟滚动的（只渲染可见行），滚到底自动加载下一页。
 
 import { GraphBuilder, type GraphRow } from "../shared/graph";
+import { clickMenuItem, Dropdown, menuState, PopupMenu, type MenuItem } from "./menu";
 import {
   BRANCH_ALL,
   BRANCH_HEAD,
@@ -12,6 +13,7 @@ import {
   type CommitDetails,
   type FileChange,
   type LogQuery,
+  type RangeChange,
   type Ref,
   type RepoState,
   type ToHost,
@@ -35,7 +37,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 /** 视图比这窄（侧栏）：详情放到列表下面 */
 const NARROW_W = 640;
 /** 列表比这窄：不显示作者列，日期用短格式 */
-const COMPACT_W = 520;
+const COMPACT_W = 560;
 /** 再窄：日期也不显示（悬停提交标题能看到）。默认侧栏约 300px，那时日期还要显示 */
 const TINY_W = 240;
 
@@ -56,6 +58,52 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
   const e = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   return e;
+}
+
+type IconName = "chevron" | "folder" | "file" | "search" | "sidebar" | "tag" | "repo";
+
+/** 小图标（16×16 线框），颜色跟随 currentColor 或 CSS */
+function icon(name: IconName, cls = ""): SVGSVGElement {
+  const svg = svgEl("svg", { class: `icon icon-${name} ${cls}`.trim(), width: 16, height: 16, viewBox: "0 0 16 16" });
+  const add = (tag: "path" | "circle" | "rect", attrs: Record<string, string | number>): void => {
+    svg.appendChild(svgEl(tag, attrs));
+  };
+  switch (name) {
+    case "chevron":
+      add("path", { d: "M6 4l4 4-4 4" });
+      break;
+    case "folder":
+      add("path", { d: "M1.5 3.5h4.2l1.5 1.5h7.3v7.5h-13z" });
+      break;
+    case "file":
+      add("path", { d: "M3.5 1.5h5.5l3.5 3.5v9.5h-9z" });
+      add("path", { d: "M9 1.5V5h3.5" });
+      break;
+    case "search":
+      add("circle", { cx: 7, cy: 7, r: 4.5 });
+      add("path", { d: "M10.4 10.4L14 14" });
+      break;
+    case "sidebar":
+      add("rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1 });
+      add("path", { d: "M6 2.5v11" });
+      break;
+    case "repo":
+      add("path", { d: "M3.5 2h8.5a1 1 0 0 1 1 1v8.5H4.5a1 1 0 0 0-1 1z" });
+      add("path", { d: "M3.5 12.5a1 1 0 0 0 1 1H13" });
+      break;
+    case "tag":
+      add("path", { d: "M1.8 2.5v4.6l6.6 6.6 5.3-5.3-6.6-6.6H2.5z" });
+      add("circle", { cx: 4.8, cy: 5.3, r: 0.9 });
+      break;
+  }
+  return svg;
+}
+
+/** 树的展开箭头；open 为 null 表示没有子项（只占位） */
+function twisty(open: boolean | null): HTMLElement {
+  const t = el("span", `twisty${open ? " open" : ""}`);
+  if (open !== null) t.appendChild(icon("chevron"));
+  return t;
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -143,7 +191,14 @@ let reqCounter = 0;
 let expectLogReq = -1;
 let pendingSelectHash: string | null = null;
 let restoreScroll: number | null = null;
+/** 光标所在的行（键盘移动的起点、详情显示的主提交） */
 let selected = -1;
+/** Shift 选一段时的起点 */
+let anchor = -1;
+/** 选中的全部行（IDEA 一样可以 Shift 连选、Cmd/Ctrl 点选），一定包含 selected */
+const picked = new Set<number>();
+/** 选了多个提交时右侧显示的合并结果 */
+let multi: { commits: Commit[]; files: RangeChange[] } | null = null;
 let refsByHash = new Map<string, Ref[]>();
 const authors = new Set<string>();
 
@@ -161,6 +216,8 @@ let reloadKeep = false;
 let narrow = false;
 
 const rowEls = new Map<number, HTMLElement>();
+/** 当前可见范围里最宽的分支图有几条道 */
+let graphCols = 1;
 
 // ================================================================ DOM
 
@@ -172,27 +229,19 @@ searchInput.type = "text";
 searchInput.placeholder = "文本或哈希";
 searchInput.title = "按提交信息过滤（不区分大小写）；输入哈希前缀可直接定位提交";
 
-const branchSel = el("select", "branch");
-branchSel.title = "分支";
+const branchDd = new Dropdown({ name: "branch", title: "分支", searchable: true });
 const authorInput = el("input", "author");
 authorInput.type = "text";
 authorInput.placeholder = "作者";
-authorInput.setAttribute("list", "authors");
-const authorList = el("datalist");
-authorList.id = "authors";
-const sinceSel = el("select", "since");
-sinceSel.title = "日期";
-for (const [v, t] of [
-  ["", "全部时间"],
-  ["1.day.ago", "最近 24 小时"],
-  ["7.days.ago", "最近 7 天"],
-  ["30.days.ago", "最近 30 天"],
-  ["1.year.ago", "最近一年"],
-]) {
-  const o = el("option", undefined, t);
-  o.value = v;
-  sinceSel.appendChild(o);
-}
+authorInput.autocomplete = "off";
+const sinceDd = new Dropdown({ name: "since", title: "日期" });
+sinceDd.setItems([
+  { value: "", label: "全部时间" },
+  { value: "1.day.ago", label: "最近 24 小时" },
+  { value: "7.days.ago", label: "最近 7 天" },
+  { value: "30.days.ago", label: "最近 30 天" },
+  { value: "1.year.ago", label: "最近一年" },
+]);
 const pathInput = el("input", "path");
 pathInput.type = "text";
 pathInput.placeholder = "路径";
@@ -203,30 +252,36 @@ followChk.type = "checkbox";
 followWrap.append(followChk, document.createTextNode("跟踪重命名"));
 followWrap.title = "单个文件的历史里包含改名之前的提交（git log --follow）";
 const clearBtn = el("button", "clear", "清除过滤");
-const repoSel = el("select", "repo");
-repoSel.title = "仓库";
+const repoDd = new Dropdown({ name: "repo", title: "切换仓库", icon: icon("repo") });
 // 只在上下排布（窄）时出现：展开 / 收起作者、日期、路径过滤
 const filtersBtn = el("button", "filters-toggle");
 filtersBtn.title = "更多过滤条件：作者、日期、路径";
 // 只在左右排布时出现：显示 / 隐藏左边的分支树
-const branchesBtn = el("button", "branches-toggle", "分支树");
+const branchesBtn = el("button", "icon-btn branches-toggle");
+branchesBtn.appendChild(icon("sidebar"));
 branchesBtn.title = "显示 / 隐藏左边的分支树";
+const searchBox = el("span", "search-box");
+searchBox.append(icon("search"), searchInput);
 
 function labeled(label: string, control: HTMLElement, cls: string): HTMLElement {
-  const w = el("label", `field ${cls}`);
+  // 下拉按钮不能放在 <label> 里（点标签文字会再触发一次按钮点击）
+  const w = el(control instanceof HTMLButtonElement ? "div" : "label", `field ${cls}`);
   w.append(el("span", "field-label", label), control);
   return w;
 }
 
 // 窄布局下 secondary 的过滤项默认收起，已经设了值的（active）始终显示
 const authorField = labeled("作者", authorInput, "f-author secondary");
-const sinceField = labeled("日期", sinceSel, "f-since secondary");
+const sinceField = labeled("日期", sinceDd.el, "f-since secondary");
 const pathField = labeled("路径", pathInput, "f-path secondary");
 
+const branchField = (): HTMLElement => branchDd.el.parentElement!;
+// 仓库放最左边（IDEA 的项目切换也在最左）；只有一个仓库时隐藏
 toolbar.append(
+  repoDd.el,
   branchesBtn,
-  searchInput,
-  labeled("分支", branchSel, "f-branch"),
+  searchBox,
+  labeled("分支", branchDd.el, "f-branch"),
   filtersBtn,
   authorField,
   sinceField,
@@ -234,20 +289,17 @@ toolbar.append(
   followWrap,
   clearBtn,
   el("span", "spacer"),
-  repoSel,
-  authorList,
 );
 
 const main = el("div", "main");
 const listPane = el("div", "list-pane");
-const listHeader = el("div", "list-header");
-listHeader.append(el("div", "c-subject", "提交"), el("div", "c-author", "作者"), el("div", "c-date", "日期"));
 const scroll = el("div", "list-scroll");
 scroll.tabIndex = 0;
 const spacer = el("div", "list-spacer");
 scroll.appendChild(spacer);
 const statusEl = el("div", "list-status");
-listPane.append(listHeader, scroll, statusEl);
+// 和 IDEA 一样不要列标题；作者、日期一看就知道
+listPane.append(scroll, statusEl);
 
 const vSplit = el("div", "splitter-v");
 const detailsPane = el("div", "details-pane");
@@ -265,7 +317,9 @@ branchSearch.type = "text";
 branchSearch.placeholder = "分支或标签";
 const branchTree = el("div", "branch-tree");
 branchTree.tabIndex = 0;
-branchesPane.append(branchSearch, branchTree);
+const branchSearchBox = el("span", "search-box branch-search-box");
+branchSearchBox.append(icon("search"), branchSearch);
+branchesPane.append(branchSearchBox, branchTree);
 const bSplit = el("div", "splitter-b");
 
 main.append(branchesPane, bSplit, listPane, vSplit, detailsPane);
@@ -427,10 +481,12 @@ function renderBranches(): void {
       if (filter && (n.kind === "all" || n.kind === "head" || !hit(n))) continue;
       const open = filter ? true : !collapsed.has(n.key);
       const row = el("div", `b-row b-${n.kind}`);
-      row.style.paddingLeft = `${4 + depth * 14}px`;
+      row.style.paddingLeft = `${4 + depth * 16}px`;
       row.dataset.key = n.key;
       if (n.value) row.dataset.value = n.value;
-      row.append(el("span", "twisty", n.children ? (open ? "▾" : "▸") : ""), branchIcon(n), el("span", "b-name", n.label));
+      if (n.children) row.setAttribute("aria-expanded", String(open));
+      if (n.ref) row.classList.add(`t-${n.ref.type}`);
+      row.append(twisty(n.children ? open : null), branchIcon(n), el("span", "b-name", n.label));
       if (n.kind === "head") row.appendChild(el("span", "b-dim", repo?.headBranch ?? "游离"));
       if (n.kind === "group") row.appendChild(el("span", "b-dim", String(countRefs(n))));
       const t = n.ref?.track;
@@ -495,15 +551,16 @@ branchSearch.addEventListener("keydown", (e) => {
 function syncToolbar(): void {
   searchInput.value = query.search;
   authorInput.value = query.author;
-  sinceSel.value = query.since;
+  sinceDd.value = query.since;
   pathInput.value = query.path;
   followChk.checked = query.follow;
   followWrap.hidden = !query.path;
-  if ([...branchSel.options].some((o) => o.value === query.branch)) branchSel.value = query.branch;
+  if (branchDd.has(query.branch)) branchDd.value = query.branch;
   clearBtn.hidden = sameQuery(query, defaultQuery());
   authorField.classList.toggle("active", !!query.author);
   sinceField.classList.toggle("active", !!query.since);
   pathField.classList.toggle("active", !!query.path);
+  branchField().classList.toggle("active", query.branch !== BRANCH_ALL);
   for (const r of branchTree.querySelectorAll<HTMLElement>(".b-row")) r.classList.toggle("selected", r.dataset.value === query.branch);
 }
 
@@ -515,39 +572,30 @@ function applyQuery(q: LogQuery): void {
 }
 
 function fillRepoAndBranches(): void {
-  repoSel.textContent = "";
-  for (const r of repo?.repos ?? []) {
-    const o = el("option", undefined, r.label);
-    o.value = r.root;
-    o.title = r.root;
-    repoSel.appendChild(o);
-  }
-  repoSel.hidden = (repo?.repos.length ?? 0) <= 1;
-  if (repo) repoSel.value = repo.root;
+  const dirName = (root: string): string => root.split("/").slice(-2, -1)[0] ?? "";
+  repoDd.setItems((repo?.repos ?? []).map((r) => ({ value: r.root, label: r.label, title: r.root, hint: dirName(r.root) })));
+  repoDd.el.hidden = (repo?.repos.length ?? 0) <= 1;
+  if (repo) repoDd.value = repo.root;
 
-  branchSel.textContent = "";
-  const add = (parent: HTMLElement, value: string, text: string): void => {
-    const o = el("option", undefined, text);
-    o.value = value;
-    parent.appendChild(o);
-  };
-  add(branchSel, BRANCH_ALL, "所有分支");
-  add(branchSel, BRANCH_HEAD, repo?.headBranch ? `当前分支 (${repo.headBranch})` : "HEAD（游离）");
+  const items: MenuItem[] = [
+    { value: BRANCH_ALL, label: "所有分支" },
+    { value: BRANCH_HEAD, label: repo?.headBranch ? `当前分支 (${repo.headBranch})` : "HEAD（游离）" },
+  ];
   const groups: [Ref["type"], string][] = [
     ["head", "本地分支"],
     ["remote", "远程分支"],
     ["tag", "标签"],
   ];
-  for (const [type, label] of groups) {
-    const refs = (repo?.refs ?? []).filter((r) => r.type === type);
-    if (!refs.length) continue;
-    const g = el("optgroup");
-    g.label = label;
-    for (const r of refs) add(g, r.full, r.name);
-    branchSel.appendChild(g);
+  for (const [type, group] of groups) {
+    for (const r of (repo?.refs ?? []).filter((x) => x.type === type)) {
+      const t = r.track;
+      const hint = t ? [t.ahead ? `↗${t.ahead}` : "", t.behind ? `↙${t.behind}` : ""].filter(Boolean).join(" ") : "";
+      items.push({ value: r.full, label: r.name, group, hint: hint || undefined, title: r.name });
+    }
   }
-  if (![...branchSel.options].some((o) => o.value === query.branch)) query = { ...query, branch: BRANCH_ALL };
-  branchSel.value = query.branch;
+  branchDd.setItems(items);
+  if (!branchDd.has(query.branch)) query = { ...query, branch: BRANCH_ALL };
+  branchDd.value = query.branch;
 
   refsByHash = new Map();
   for (const r of repo?.refs ?? []) {
@@ -569,14 +617,42 @@ function addAuthors(names: string[]): void {
       changed = true;
     }
   }
-  if (!changed) return;
-  authorList.textContent = "";
-  for (const n of authors) {
-    const o = el("option");
-    o.value = n;
-    if (n === repo?.userName) o.label = `${n}（我）`;
-    authorList.appendChild(o);
+  if (changed && authorMenu?.isOpen) authorMenu.update(authorItems());
+}
+
+// 作者联想：输入框下面弹出自绘的候选菜单（焦点留在输入框，↑ ↓ 回车选择）
+let authorMenu: PopupMenu | null = null;
+
+function authorItems(): MenuItem[] {
+  const q = authorInput.value.trim().toLowerCase();
+  return [...authors]
+    .filter((n) => !q || n.toLowerCase().includes(q))
+    .slice(0, 12)
+    .map((n) => ({ value: n, label: n, hint: n === repo?.userName ? "我" : undefined }));
+}
+
+function showAuthorMenu(): void {
+  const items = authorItems();
+  if (!items.length) {
+    authorMenu?.close();
+    return;
   }
+  if (authorMenu?.isOpen) {
+    authorMenu.update(items);
+    return;
+  }
+  authorMenu = new PopupMenu({
+    anchor: authorInput,
+    items,
+    capture: false,
+    minWidth: 180,
+    emptyText: "没有匹配的作者",
+    onPick: (v) => {
+      authorInput.value = v;
+      applyQuery({ ...query, author: v });
+    },
+  });
+  authorMenu.open();
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -593,12 +669,30 @@ searchInput.addEventListener("keydown", (e) => {
     applyQuery({ ...query, search: "" });
   }
 });
-branchSel.addEventListener("change", () => applyQuery({ ...query, branch: branchSel.value }));
+branchDd.onChange = (v) => applyQuery({ ...query, branch: v });
 authorInput.addEventListener("change", () => applyQuery({ ...query, author: authorInput.value.trim() }));
+authorInput.addEventListener("focus", showAuthorMenu);
+authorInput.addEventListener("input", showAuthorMenu);
+authorInput.addEventListener("blur", () => authorMenu?.close());
 authorInput.addEventListener("keydown", (e) => {
+  if (authorMenu?.isOpen) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      authorMenu.move(e.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (e.key === "Enter" && authorMenu.pickActive()) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape") {
+      authorMenu.close();
+      return;
+    }
+  }
   if (e.key === "Enter") applyQuery({ ...query, author: authorInput.value.trim() });
 });
-sinceSel.addEventListener("change", () => applyQuery({ ...query, since: sinceSel.value }));
+sinceDd.onChange = (v) => applyQuery({ ...query, since: v });
 const normPath = (p: string): string => p.trim().replace(/\\/g, "/").replace(/^\.?\/+/, "").replace(/\/+$/, "");
 pathInput.addEventListener("change", () => {
   const path = normPath(pathInput.value);
@@ -609,7 +703,7 @@ pathInput.addEventListener("keydown", (e) => {
 });
 followChk.addEventListener("change", () => applyQuery({ ...query, follow: followChk.checked }));
 clearBtn.addEventListener("click", () => applyQuery(defaultQuery()));
-repoSel.addEventListener("change", () => send({ type: "selectRepo", root: repoSel.value }));
+repoDd.onChange = (root) => send({ type: "selectRepo", root });
 
 // ================================================================ 加载提交
 
@@ -634,6 +728,9 @@ function reload(keep: boolean): void {
   hasMore = false;
   loadError = "";
   selected = -1;
+  anchor = -1;
+  picked.clear();
+  multi = null;
   clearRows();
   updateSpacer();
   if (!keep) {
@@ -706,6 +803,7 @@ function updateStatus(): void {
   else if (commits.length === 0) text = repo.headHash || repo.refs.length ? "没有符合条件的提交" : "仓库里还没有提交";
   else {
     text = `${commits.length} 个提交`;
+    if (picked.size > 1) text += `，已选中 ${picked.size} 个`;
     if (loading) text += "，加载中…";
     else if (hasMore) text += "，向下滚动加载更多";
     if (!graphOn) text += " · 按作者 / 文本 / 日期过滤或跟踪重命名时不显示分支图";
@@ -737,6 +835,13 @@ function renderRows(): void {
       rowEls.delete(i);
     }
   }
+  // 看得见的这些行用同一个图宽，提交标题才能从同一列开始（和 IDEA 一样）
+  let cols = 1;
+  if (graphOn) for (let i = first; i <= last; i++) cols = Math.max(cols, graphRows[i]?.width ?? 1);
+  if (cols !== graphCols) {
+    graphCols = cols;
+    for (const e of rowEls.values()) e.querySelector("svg.graph")?.setAttribute("width", String(graphCols * LANE_W));
+  }
   for (let i = first; i <= last; i++) {
     let e = rowEls.get(i);
     if (!e) {
@@ -744,7 +849,7 @@ function renderRows(): void {
       rowEls.set(i, e);
       spacer.appendChild(e);
     }
-    e.classList.toggle("selected", i === selected);
+    e.classList.toggle("selected", picked.has(i));
   }
 }
 
@@ -775,31 +880,28 @@ function buildRow(i: number): HTMLElement {
 }
 
 function graphSvg(r: GraphRow, isHead: boolean): SVGSVGElement {
-  const svg = svgEl("svg", { class: "graph", width: r.width * LANE_W, height: ROW_H });
+  const svg = svgEl("svg", { class: "graph", width: graphCols * LANE_W, height: ROW_H });
   const X = (lane: number): number => lane * LANE_W + LANE_W / 2;
   for (const s of r.segs) {
     const x1 = X(s.x1);
     const x2 = X(s.x2);
     const y1 = s.y1 * ROW_H;
     const y2 = s.y2 * ROW_H;
-    const ym = (y1 + y2) / 2;
-    const d = x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${ym} ${x2} ${ym} ${x2} ${y2}`;
+    // 换道画成直线斜接（IDEA 的样子），比曲线利落
+    const d = x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}L${x2} ${y2}`;
     svg.appendChild(svgEl("path", { d, class: `g${s.c % PALETTE}` }));
   }
-  svg.appendChild(
-    svgEl("circle", {
-      cx: X(r.col),
-      cy: ROW_H / 2,
-      r: isHead ? 4.5 : 3.5,
-      class: `g${r.color % PALETTE}${isHead ? " head" : ""}`,
-    }),
-  );
+  const g = `g${r.color % PALETTE}`;
+  // HEAD：实心点外加一圈
+  if (isHead) svg.appendChild(svgEl("circle", { cx: X(r.col), cy: ROW_H / 2, r: 6, class: `${g} head-ring` }));
+  svg.appendChild(svgEl("circle", { cx: X(r.col), cy: ROW_H / 2, r: isHead ? 3.5 : 3.2, class: `${g} node` }));
   return svg;
 }
 
 function plainDot(isHead: boolean): SVGSVGElement {
   const svg = svgEl("svg", { class: "graph", width: LANE_W, height: ROW_H });
-  svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 3, class: `plain${isHead ? " head" : ""}` }));
+  if (isHead) svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 5.5, class: "plain head-ring" }));
+  svg.appendChild(svgEl("circle", { cx: LANE_W / 2, cy: ROW_H / 2, r: 3, class: "plain node" }));
   return svg;
 }
 
@@ -836,7 +938,8 @@ function refBadges(refs: Ref[], hash: string, max = 3): HTMLElement {
   const wrap = el("span", "refs");
   const labels = refLabels(refs, hash);
   for (const l of labels.slice(0, max)) {
-    const b = el("span", `ref ref-${l.kind}`, l.text);
+    const b = el("span", `ref ref-${l.kind}`);
+    b.append(icon("tag", "ref-icon"), el("span", "ref-text", l.text));
     b.title = l.title;
     wrap.appendChild(b);
   }
@@ -851,12 +954,41 @@ function refBadges(refs: Ref[], hash: string, max = 3): HTMLElement {
   return wrap;
 }
 
-function selectIndex(i: number, reveal: "none" | "nearest" | "center"): void {
+type SelectMode = "single" | "range" | "toggle";
+
+function selectIndex(i: number, reveal: "none" | "nearest" | "center", mode: SelectMode = "single"): void {
   if (i < 0 || i >= commits.length) return;
+  if (mode === "range" && anchor >= 0 && anchor < commits.length) {
+    picked.clear();
+    for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) picked.add(k);
+  } else if (mode === "toggle") {
+    if (picked.has(i)) {
+      if (picked.size === 1) return; // 至少留一个
+      picked.delete(i);
+      // 光标挪到剩下的里面离它最近的一个
+      i = [...picked].sort((a, b) => Math.abs(a - i) - Math.abs(b - i))[0];
+    } else {
+      picked.add(i);
+    }
+    anchor = i;
+  } else {
+    picked.clear();
+    picked.add(i);
+    anchor = i;
+  }
   selected = i;
-  for (const [j, e] of rowEls) e.classList.toggle("selected", j === i);
+  for (const [j, e] of rowEls) e.classList.toggle("selected", picked.has(j));
   if (reveal !== "none") revealRow(i, reveal);
-  if (!details || details.hash !== commits[i].hash) {
+  updateStatus();
+  if (picked.size > 1) {
+    requestDetails();
+  } else if (details && details.hash === commits[i].hash && !detailsError) {
+    // 从多选回到单选：详情还是这个提交的，直接换回来
+    if (multi) {
+      multi = null;
+      renderDetails();
+    }
+  } else {
     parentIndex = 0;
     requestDetails();
   }
@@ -883,7 +1015,8 @@ new ResizeObserver(() => {
 spacer.addEventListener("mousedown", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>(".row");
   if (!row) return;
-  selectIndex(Number(row.dataset.i), "none");
+  const mode: SelectMode = e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single";
+  selectIndex(Number(row.dataset.i), "none", mode);
 });
 
 scroll.addEventListener("keydown", (e) => {
@@ -913,7 +1046,8 @@ scroll.addEventListener("keydown", (e) => {
       return;
   }
   e.preventDefault();
-  selectIndex(Math.min(commits.length - 1, Math.max(0, next)), "nearest");
+  // Shift + 方向键 / PageUp / PageDown / Home / End：从起点连选到这里
+  selectIndex(Math.min(commits.length - 1, Math.max(0, next)), "nearest", e.shiftKey ? "range" : "single");
 });
 
 // ================================================================ 提交详情
@@ -924,6 +1058,23 @@ function requestDetails(): void {
   // 键盘连按上下时别每一行都跑一次 git
   detailsTimer = setTimeout(() => {
     detailsTimer = undefined;
+    if (picked.size > 1) {
+      const list = [...picked]
+        .sort((a, b) => a - b)
+        .map((i) => commits[i])
+        .filter(Boolean);
+      if (list.length > MULTI_MAX) {
+        detailsLoading = false;
+        multi = null;
+        details = null;
+        detailsError = `一次最多合并查看 ${MULTI_MAX} 个提交的改动（现在选了 ${list.length} 个）`;
+        renderDetails();
+        return;
+      }
+      expectDetailsReq = ++reqCounter;
+      send({ type: "loadMulti", reqId: expectDetailsReq, commits: list.map((c) => ({ hash: c.hash, parent: c.parents[0] ?? null })) });
+      return;
+    }
     const c = commits[selected];
     if (!c) {
       detailsLoading = false;
@@ -938,7 +1089,21 @@ function onDetails(m: Extract<ToWebview, { type: "details" }>): void {
   if (m.reqId !== expectDetailsReq) return;
   detailsLoading = false;
   detailsError = m.error ?? "";
+  multi = null;
   setDetails(m.details ?? null);
+}
+
+function onMulti(m: Extract<ToWebview, { type: "multi" }>): void {
+  if (m.reqId !== expectDetailsReq) return;
+  detailsLoading = false;
+  detailsError = m.error ?? "";
+  const list = [...picked]
+    .sort((a, b) => a - b)
+    .map((i) => commits[i])
+    .filter(Boolean);
+  multi = m.files ? { commits: list, files: m.files } : null;
+  selectedFile = null;
+  renderDetails();
 }
 
 function setDetails(d: CommitDetails | null): void {
@@ -947,33 +1112,66 @@ function setDetails(d: CommitDetails | null): void {
   renderDetails();
 }
 
+/** 一次最多合并查看多少个提交的改动 */
+const MULTI_MAX = 500;
+
 function renderDetails(): void {
   filesHeader.textContent = "";
   filesEl.textContent = "";
   infoEl.textContent = "";
+  if (multi) {
+    filesHeader.appendChild(el("span", "files-count", `${multi.commits.length} 个提交，共 ${multi.files.length} 个文件`));
+    renderFileTree(multi.files);
+    renderMultiInfo(multi.commits);
+    return;
+  }
   const d = details;
   if (!d) {
-    filesEl.appendChild(el("div", "placeholder", detailsError ? `读取提交失败：${detailsError}` : "选中一个提交查看变更"));
+    const text = detailsError
+      ? picked.size > 1
+        ? detailsError
+        : `读取提交失败：${detailsError}`
+      : picked.size > 1
+        ? "正在合并所选提交的改动…"
+        : "选中一个提交查看变更";
+    filesEl.appendChild(el("div", "placeholder", text));
     return;
   }
 
   filesHeader.appendChild(el("span", "files-count", `${d.files.length} 个文件`));
   if (d.parents.length > 1) {
-    const sel = el("select", "compare");
-    d.parents.forEach((p, i) => {
-      const o = el("option", undefined, `对比父提交 ${i + 1}（${p.slice(0, 8)}）`);
-      o.value = String(i);
-      sel.appendChild(o);
-    });
-    sel.value = String(Math.max(0, d.parents.indexOf(d.comparedTo ?? "")));
-    sel.addEventListener("change", () => {
-      parentIndex = Number(sel.value);
+    const dd = new Dropdown({ name: "compare", title: "和哪个父提交比较" });
+    dd.setItems(d.parents.map((p, i) => ({ value: String(i), label: `对比父提交 ${i + 1}（${p.slice(0, 8)}）`, title: p })));
+    dd.value = String(Math.max(0, d.parents.indexOf(d.comparedTo ?? "")));
+    dd.onChange = (v) => {
+      parentIndex = Number(v);
       requestDetails();
-    });
-    filesHeader.appendChild(sel);
+    };
+    filesHeader.appendChild(dd.el);
   }
-  renderFileTree(d);
+  renderFileTree(d.files);
   renderInfo(d);
+}
+
+/** 多选时右下角：所选提交的清单（新的在前，和列表顺序一致） */
+function renderMultiInfo(list: Commit[]): void {
+  infoEl.appendChild(el("div", "msg-subject", `已选中 ${list.length} 个提交`));
+  infoEl.appendChild(
+    el("div", "multi-hint", "文件列表是这些提交合起来的改动：同一个文件改了多次只算一次，双击看「最早改动之前 ↔ 最后改动之后」的差异。"),
+  );
+  const box = el("div", "multi-list");
+  for (const c of list.slice(0, 300)) {
+    const r = el("div", `multi-row${c.parents.length > 1 ? " merge" : ""}`);
+    const h = el("a", "hash", c.hash.slice(0, 8));
+    h.title = "点击复制完整哈希";
+    h.addEventListener("click", () => send({ type: "copy", text: c.hash }));
+    const subj = el("span", "multi-subject", c.subject);
+    subj.title = c.subject;
+    r.append(h, subj, el("span", "multi-author", c.author), el("span", "multi-date", fmtShortDate(c.date)));
+    box.appendChild(r);
+  }
+  if (list.length > 300) box.appendChild(el("div", "placeholder", `…另外 ${list.length - 300} 个`));
+  infoEl.appendChild(box);
 }
 
 interface DirNode {
@@ -1013,9 +1211,9 @@ const STATUS_TEXT: Record<string, string> = {
   X: "未知",
 };
 
-function renderFileTree(d: CommitDetails): void {
-  if (!d.files.length) {
-    filesEl.appendChild(el("div", "placeholder", "这个提交没有改动文件"));
+function renderFileTree(files: FileChange[]): void {
+  if (!files.length) {
+    filesEl.appendChild(el("div", "placeholder", multi ? "这些提交合起来没有改动文件" : "这个提交没有改动文件"));
     return;
   }
   const walk = (node: DirNode, depth: number): void => {
@@ -1029,32 +1227,36 @@ function renderFileTree(d: CommitDetails): void {
       }
       const collapsed = collapsedDirs.has(dir.path);
       const row = el("div", "file-row dir");
-      row.style.paddingLeft = `${6 + depth * 14}px`;
+      row.style.paddingLeft = `${4 + depth * 16}px`;
       row.dataset.dir = dir.path;
-      row.append(el("span", "twisty", collapsed ? "▸" : "▾"), el("span", "dirname", name));
-      row.appendChild(el("span", "count", String(countFiles(dir))));
+      row.setAttribute("aria-expanded", String(!collapsed));
+      row.append(twisty(!collapsed), icon("folder", "folder-icon"), el("span", "dirname", name));
+      row.appendChild(el("span", "count", `${countFiles(dir)} 个文件`));
       filesEl.appendChild(row);
       if (!collapsed) walk(dir, depth + 1);
     }
     const files = [...node.files].sort((a, b) => fileName(a.path).localeCompare(fileName(b.path)));
     for (const f of files) {
       const row = el("div", `file-row file s-${f.status}`);
-      row.style.paddingLeft = `${6 + depth * 14}px`;
+      row.style.paddingLeft = `${4 + depth * 16}px`;
       row.dataset.path = f.path;
       row.title = `${STATUS_TEXT[f.status] ?? f.status}：${f.oldPath ? `${f.oldPath} → ` : ""}${f.path}\n双击查看差异`;
-      row.append(el("span", "twisty"), el("span", "status", f.status), el("span", "fname", fileName(f.path)));
+      row.append(twisty(null), icon("file", "file-icon"), el("span", "fname", fileName(f.path)));
       if (f.oldPath) row.appendChild(el("span", "dim", `← ${f.oldPath}`));
+      const trail = el("span", "trail");
       if (f.status !== "D") {
         const open = el("button", "open-file", "打开");
         open.title = "打开工作区中的这个文件";
         open.dataset.open = f.path;
-        row.appendChild(open);
+        trail.appendChild(open);
       }
+      trail.appendChild(el("span", "status", f.status));
+      row.appendChild(trail);
       if (f.path === selectedFile) row.classList.add("selected");
       filesEl.appendChild(row);
     }
   };
-  walk(buildTree(d.files), 0);
+  walk(buildTree(files), 0);
 }
 
 function countFiles(n: DirNode): number {
@@ -1073,6 +1275,11 @@ function selectFile(p: string | null): void {
 }
 
 function openDiff(p: string): void {
+  if (multi) {
+    const change = multi.files.find((f) => f.path === p);
+    if (change) send({ type: "openDiff", hash: change.to, parent: change.from, change });
+    return;
+  }
   const d = details;
   const change = d?.files.find((f) => f.path === p);
   if (!d || !change) return;
@@ -1260,6 +1467,9 @@ window.addEventListener("message", (ev: MessageEvent<ToWebview>) => {
     case "details":
       onDetails(m);
       break;
+    case "multi":
+      onMulti(m);
+      break;
     case "test":
       void runTest(m.action, m.arg);
       break;
@@ -1286,6 +1496,18 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "select":
       selectIndex(arg as number, "center");
       break;
+    case "click": {
+      // 模拟点击：{ i, mode } 对应普通点击 / Shift 点击 / Cmd(Ctrl) 点击
+      const a = arg as { i: number; mode: SelectMode };
+      selectIndex(a.i, "nearest", a.mode);
+      break;
+    }
+    case "key": {
+      // 模拟列表里的按键：{ key, shift }
+      const a = arg as { key: string; shift?: boolean };
+      scroll.dispatchEvent(new KeyboardEvent("keydown", { key: a.key, shiftKey: !!a.shift, bubbles: true, cancelable: true }));
+      break;
+    }
     case "setQuery":
       applyQuery({ ...query, ...(arg as Partial<LogQuery>) });
       break;
@@ -1317,6 +1539,49 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "toggleFilters":
       filtersBtn.click();
       break;
+    case "openMenu": {
+      // 打开某个下拉菜单：branch / since / repo / author
+      const name = arg as string;
+      if (name === "author") {
+        authorInput.focus();
+        showAuthorMenu();
+      } else {
+        const dd = { branch: branchDd, since: sinceDd, repo: repoDd }[name];
+        dd?.close();
+        dd?.open();
+      }
+      break;
+    }
+    case "menuClick":
+      clickMenuItem(arg as string);
+      break;
+    case "menuKey": {
+      const m = document.querySelector<HTMLElement>(".menu");
+      const a = arg as { key: string };
+      (document.activeElement && m?.contains(document.activeElement) ? document.activeElement : (m ?? document.body)).dispatchEvent(
+        new KeyboardEvent("keydown", { key: a.key, bubbles: true, cancelable: true }),
+      );
+      break;
+    }
+    case "authorKey":
+      authorInput.dispatchEvent(new KeyboardEvent("keydown", { key: arg as string, bubbles: true, cancelable: true }));
+      break;
+    case "menuSearch": {
+      const input = document.querySelector<HTMLInputElement>(".menu-search");
+      if (input) {
+        input.value = arg as string;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      break;
+    }
+    case "closeMenu":
+      document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      break;
+    case "typeAuthor":
+      authorInput.focus();
+      authorInput.value = arg as string;
+      authorInput.dispatchEvent(new Event("input", { bubbles: true }));
+      break;
     case "clickBranch": {
       const row = [...branchTree.querySelectorAll<HTMLElement>(".b-row")].find((r) => (r.dataset.value ?? r.dataset.key) === arg);
       row?.click();
@@ -1332,6 +1597,13 @@ async function runTest(action: string, arg: unknown): Promise<void> {
   send({ type: "testReport", report: report() });
 }
 
+/** 树行的文字；可展开的行前面加 ▾ / ▸ 表示展开状态 */
+function rowText(r: HTMLElement): string {
+  const e = r.getAttribute("aria-expanded");
+  return (e === "true" ? "▾ " : e === "false" ? "▸ " : "") + r.innerText.replace(/\s+/g, " ").trim();
+}
+const maybeText = (r: HTMLElement | null): string | null => (r ? rowText(r) : null);
+
 function report(): unknown {
   const rows = [...rowEls.entries()].sort((a, b) => a[0] - b[0]);
   const shown = (e: Element | null): boolean => !!e && (e as HTMLElement).getClientRects().length > 0;
@@ -1339,11 +1611,12 @@ function report(): unknown {
   const detailsBox = detailsPane.getBoundingClientRect();
   const firstRow = rows[0]?.[1];
   return {
+    menu: menuState(),
     branches: {
       visible: shown(branchesPane),
-      rows: [...branchTree.querySelectorAll<HTMLElement>(".b-row")].map((r) => r.innerText.replace(/\s+/g, " ").trim()),
-      selected: branchTree.querySelector<HTMLElement>(".b-row.selected")?.innerText.replace(/\s+/g, " ").trim() ?? null,
-      current: branchTree.querySelector<HTMLElement>(".b-row.current")?.innerText.replace(/\s+/g, " ").trim() ?? null,
+      rows: [...branchTree.querySelectorAll<HTMLElement>(".b-row")].map(rowText),
+      selected: maybeText(branchTree.querySelector<HTMLElement>(".b-row.selected")),
+      current: maybeText(branchTree.querySelector<HTMLElement>(".b-row.current")),
     },
     layout: {
       width: app.clientWidth,
@@ -1353,16 +1626,16 @@ function report(): unknown {
       // 详情区在列表下面 / 右边
       detailsBelow: detailsBox.top >= listBox.bottom - 1 && detailsBox.height > 0,
       detailsRight: detailsBox.left >= listBox.right - 1 && detailsBox.width > 0,
-      authorColumn: shown(listHeader.querySelector(".c-author")),
+      authorColumn: shown(firstRow?.querySelector(".c-author") ?? null),
       dateText: firstRow ? ((firstRow.querySelector(".c-date") as HTMLElement | null)?.innerText ?? "") : "",
       filtersToggle: shown(filtersBtn),
       authorField: shown(authorField),
       pathField: shown(pathField),
       toolbarHeight: toolbar.offsetHeight,
       // 第一行（搜索框所在行）放下了哪些控件
-      firstLine: [searchInput, branchSel, filtersBtn, authorInput, sinceSel, pathInput]
+      firstLine: [searchInput, branchDd.el, filtersBtn, authorInput, sinceDd.el, pathInput]
         .filter((e) => shown(e) && Math.abs(e.getBoundingClientRect().top - searchInput.getBoundingClientRect().top) < 4)
-        .map((e) => e.className),
+        .map((e) => e.dataset.name ?? e.className),
     },
     root: repo?.root ?? null,
     query,
@@ -1372,6 +1645,14 @@ function report(): unknown {
     error: loadError,
     status: statusEl.textContent,
     selectedHash: commits[selected]?.hash ?? null,
+    picked: [...picked].sort((a, b) => a - b),
+    multi: multi && {
+      commitCount: multi.commits.length,
+      files: multi.files.map((f) => `${f.status} ${f.oldPath ? f.oldPath + " -> " : ""}${f.path} ${f.from?.slice(0, 7) ?? "-"}..${f.to.slice(0, 7)}`),
+      domFileRows: [...filesEl.querySelectorAll<HTMLElement>(".file-row")].map(rowText),
+      listRows: infoEl.querySelectorAll(".multi-row").length,
+      header: filesHeader.innerText.trim(),
+    },
     commits: commits.map((c) => ({ hash: c.hash, subject: c.subject, parents: c.parents })),
     graphRows: graphRows.map((r) => ({ col: r.col, width: r.width, segs: r.segs.length })),
     domRows: rows.map(([i, e]) => ({
@@ -1382,24 +1663,26 @@ function report(): unknown {
       selected: e.classList.contains("selected"),
       top: e.style.top,
     })),
-    details: details && {
+    details: !multi && details && {
       hash: details.hash,
       comparedTo: details.comparedTo,
       files: details.files.map((f) => `${f.status} ${f.oldPath ? f.oldPath + " -> " : ""}${f.path}`),
       message: details.message,
-      domFileRows: [...filesEl.querySelectorAll(".file-row")].map((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ").trim()),
-      hasCompareSelect: !!filesHeader.querySelector("select"),
+      domFileRows: [...filesEl.querySelectorAll<HTMLElement>(".file-row")].map(rowText),
+      hasCompareSelect: !!filesHeader.querySelector(".dd"),
       infoText: infoEl.innerText,
     },
     toolbar: {
-      branch: branchSel.value,
-      branchOptions: [...branchSel.options].map((o) => o.textContent),
+      branch: branchDd.value,
+      branchOptions: branchDd.options.map((o) => o.label),
+      repoLabel: repoDd.el.textContent,
+      repoFirst: toolbar.firstElementChild === repoDd.el,
       author: authorInput.value,
       path: pathInput.value,
       follow: followChk.checked,
       followVisible: !followWrap.hidden,
       search: searchInput.value,
-      repoSelectVisible: !repoSel.hidden,
+      repoSelectVisible: !repoDd.el.hidden,
       clearVisible: !clearBtn.hidden,
     },
   };

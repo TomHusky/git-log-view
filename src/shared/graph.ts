@@ -1,8 +1,8 @@
 // 分支图泳道布局。按 git log 的输出顺序（子提交在前）逐条喂入，增量算出每一行要画的线。
 //
 // 坐标约定：x 是泳道序号；y 取 0（行顶）/ 0.5（节点所在的行中线）/ 1（行底）。
-// 每条泳道记着「下一个会落在这条道上的提交」。泳道在节点之外从不横移，
-// 所以相邻两行在行边界上的端点总能对齐，分页追加时也只需保留泳道状态。
+// 每条泳道记着「下一个会落在这条道上的提交」。中间有泳道结束时，右边的泳道在这一行里斜着左移补位；
+// 行底端点用的是移动后的序号，所以相邻两行在行边界上总能对齐，分页追加时也只需保留泳道状态。
 
 export interface Seg {
   x1: number;
@@ -75,9 +75,15 @@ export class GraphBuilder {
       lanes[col] = null;
     }
 
-    while (lanes.length > 0 && lanes[lanes.length - 1] === null) {
-      lanes.pop();
-      colors.pop();
+    // 3. 收紧：中间空出来的泳道不留空位，右边的道斜着挪过来（和 IDEA 一样），图不会越画越宽。
+    //    只改行底（y=1）的端点；下一行的行顶用的就是收紧后的序号，所以仍然连续。
+    const map: number[] = [];
+    let n = 0;
+    for (let i = 0; i < lanes.length; i++) map[i] = lanes[i] === null ? -1 : n++;
+    if (n !== lanes.length) {
+      for (const s of segs) if (s.y2 === 1) s.x2 = map[s.x2];
+      this.lanes = lanes.filter((h) => h !== null);
+      this.colors = colors.filter((_, i) => lanes[i] !== null);
     }
 
     let width = col + 1;

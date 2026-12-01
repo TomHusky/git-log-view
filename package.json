@@ -2,7 +2,7 @@
   "name": "git-log-view",
   "displayName": "Git Log View",
   "description": "IDEA 风格的 Git：底部 Git Log（分支树、分支图、过滤、变更文件、原生 diff、文件历史）+ 左侧提交视图（勾选文件提交、修订、推送、回滚）",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "publisher": "local",
   "license": "MIT",
   "engines": {
