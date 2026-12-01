@@ -1,0 +1,124 @@
+{
+  "name": "git-log-view",
+  "displayName": "Git Log View",
+  "description": "IDEA 风格的 Git 提交记录面板：分支图、过滤、变更文件树、原生 diff、文件历史",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "log",
+    "history",
+    "graph",
+    "idea"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "gitLogView",
+          "title": "Git Log",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "gitLogView": [
+        {
+          "id": "gitLogView.log",
+          "name": "Log",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gitLogView.open",
+        "title": "打开 Git Log",
+        "category": "Git Log"
+      },
+      {
+        "command": "gitLogView.refresh",
+        "title": "刷新",
+        "category": "Git Log",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gitLogView.showFileHistory",
+        "title": "显示文件历史 (Git Log)",
+        "category": "Git Log",
+        "icon": "$(history)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "gitLogView.refresh",
+          "when": "view == gitLogView.log",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "gitLogView.showFileHistory",
+          "when": "resourceScheme == file",
+          "group": "gitLogView@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "gitLogView.showFileHistory",
+          "when": "resourceScheme == file",
+          "group": "gitLogView@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "gitLogView.showFileHistory",
+          "when": "resourceScheme == file",
+          "group": "gitLogView@1"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "gitLogView.showFileHistory",
+          "when": "scmProvider == git",
+          "group": "gitLogView@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gitLogView.showFileHistory",
+          "when": "resourceScheme == file"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "node esbuild.js --production",
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "check-types": "tsc --noEmit",
+    "test:unit": "node esbuild.js --tests && node --test dist-test/unit.test.js",
+    "test:e2e": "node esbuild.js && node esbuild.js --tests && node dist-test/runE2E.js",
+    "package": "vsce package --no-dependencies --skip-license --allow-missing-repository -o release/git-log-view.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}

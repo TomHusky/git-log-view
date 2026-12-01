@@ -1,0 +1,57 @@
+// 起一个真的 VS Code（默认用本机已装的），加载本扩展，跑 e2e.suite。
+//   VSCODE_PATH=/path/to/Code  可指定别的 VS Code 可执行文件；不存在时由 test-electron 下载稳定版。
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { runTests } from "@vscode/test-electron";
+import { makeBulkRepo, makeFixtureRepo, tmpDir } from "./fixture";
+
+async function main(): Promise<void> {
+  const base = tmpDir("glv-e2e-");
+  const fx = makeFixtureRepo(path.join(base, "alpha"));
+  const bulk = path.join(base, "bulk");
+  makeBulkRepo(bulk, 1000);
+  const workspace = path.join(base, "test.code-workspace");
+  fs.writeFileSync(workspace, JSON.stringify({ folders: [{ path: fx.root }, { path: bulk }] }));
+
+  const candidates = [process.env.VSCODE_PATH, "/Applications/Visual Studio Code.app/Contents/MacOS/Code"];
+  const vscodeExecutablePath = candidates.find((p) => p && fs.existsSync(p));
+  const root = path.resolve(__dirname, "..");
+
+  const userData = path.join(base, "user-data");
+  fs.mkdirSync(path.join(userData, "User"), { recursive: true });
+  fs.writeFileSync(
+    path.join(userData, "User", "settings.json"),
+    JSON.stringify({ "window.newWindowDimensions": "maximized", "workbench.startupEditor": "none" }),
+  );
+
+  // SHOT_DIR=目录：通过 Chrome DevTools 协议给测试窗口截图（看界面用）
+  const shotDir = process.env.SHOT_DIR;
+  const cdpPort = shotDir ? "9339" : "";
+
+  await runTests({
+    vscodeExecutablePath,
+    extensionDevelopmentPath: root,
+    extensionTestsPath: path.join(__dirname, "e2e.suite.js"),
+    extensionTestsEnv: {
+      GLV_FIXTURE: JSON.stringify({ ...fx, bulk }),
+      GLV_SHOT_DIR: shotDir ?? "",
+      GLV_CDP_PORT: cdpPort,
+    },
+    launchArgs: [
+      workspace,
+      ...(cdpPort ? [`--remote-debugging-port=${cdpPort}`] : []),
+      "--disable-extensions",
+      `--user-data-dir=${userData}`,
+      `--extensions-dir=${path.join(base, "extensions")}`,
+      "--disable-workspace-trust",
+      "--skip-welcome",
+      "--skip-release-notes",
+    ],
+  });
+}
+
+main().catch((e) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exit(1);
+});
