@@ -122,3 +122,9 @@
 .menu-search::placeholder {
   color: var(--vscode-input-placeholderForeground);
 }
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
+}

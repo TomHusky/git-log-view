@@ -3,22 +3,34 @@ import * as path from "node:path";
 import { test } from "node:test";
 import * as fs from "node:fs";
 import {
+  branchExists,
+  checkBranchName,
+  checkoutBranch,
+  checkoutRemoteBranch,
   combineChanges,
   commitChanges,
+  createBranch,
+  deleteBranch,
+  deleteRemoteBranch,
+  fetchAll,
   getCommitDetails,
   getHead,
   getLogPage,
   getMultiDetails,
   getRefs,
   getStatus,
+  mergeIntoCurrent,
   git,
   lastCommitMessage,
   parseNameStatus,
   parseStatus,
   parseTrack,
+  pushBranch,
   pushTarget,
   readBlob,
+  renameBranch,
   rollbackChanges,
+  updateBranch,
 } from "../src/git";
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import { fileIconName, folderIconName } from "../src/webview/fileIcons";
@@ -512,4 +524,96 @@ test("文件图标：按文件名 / 扩展名 / 组合扩展名 / 目录名挑�
     assert.match(ICON_SVG[name] ?? "", /^<svg[\s\S]*<\/svg>$/, `${name} 缺少 SVG`);
   }
   assert.ok(!Object.values(ICON_SVG).some((svg) => /\sstyle=|<style/.test(svg)), "图标不能带内联 style（webview 的 CSP 会拦掉）");
+});
+
+// ------------------------------------------------------------------ 分支操作
+
+const headOf = async (root: string, ref = "HEAD"): Promise<string> => (await git(root, ["rev-parse", ref])).trim();
+
+test("分支操作：新建 / 签出 / 重命名 / 合并（含冲突）/ 删除（未合并时要强制）/ 分支名校验", async () => {
+  const root = workRepo();
+  assert.equal(await checkBranchName(root, "feat/ok-1"), null);
+  assert.match((await checkBranchName(root, "bad..name")) ?? "", /不是合法的分支名/);
+  assert.match((await checkBranchName(root, "  ")) ?? "", /不能为空/);
+
+  await createBranch(root, "feat/x", "main");
+  assert.equal((await getHead(root)).branch, "feat/x");
+  write(root, "a.txt", "a-x\n");
+  await git(root, ["commit", "-qam", "x"]);
+  await checkoutBranch(root, "main");
+  assert.equal((await getHead(root)).branch, "main");
+  assert.equal(await deleteBranch(root, "feat/x", false), "unmerged", "没合并的分支不能直接删");
+  await renameBranch(root, "feat/x", "feat/y");
+  assert.equal(await branchExists(root, "feat/x"), false);
+  assert.equal(await branchExists(root, "feat/y"), true);
+  assert.equal(await mergeIntoCurrent(root, "feat/y"), "ok");
+  assert.equal(read(root, "a.txt"), "a-x\n");
+  assert.equal(await deleteBranch(root, "feat/y", false), "ok", "合并后可以直接删");
+
+  // 冲突：两边改同一行
+  await createBranch(root, "c1", "main");
+  write(root, "b.txt", "c1\n");
+  await git(root, ["commit", "-qam", "c1"]);
+  await checkoutBranch(root, "main");
+  write(root, "b.txt", "main\n");
+  await git(root, ["commit", "-qam", "main"]);
+  assert.equal(await mergeIntoCurrent(root, "c1"), "conflict");
+  assert.deepEqual((await getStatus(root)).map((c) => `${c.status} ${c.path}`), ["U b.txt"]);
+  await git(root, ["merge", "--abort"]);
+  assert.equal(await deleteBranch(root, "c1", true), "ok", "强制删除");
+});
+
+test("分支操作：推送（无上游时设上游）/ 更新当前和非当前分支（快进）/ 签出远程分支 / 删除远程分支 / fetch", async () => {
+  const base = tmpDir("glv-remote-");
+  const bare = path.join(base, "remote.git");
+  const a = path.join(base, "a");
+  makeWorkRepo(a);
+  isolateGitConfig(a);
+  await git(base, ["init", "-q", "--bare", "-b", "main", bare]);
+  await git(a, ["remote", "add", "origin", bare]);
+
+  let t = (await pushTarget(a))!;
+  assert.deepEqual(t, { branch: "main", upstream: null, remote: "origin", ahead: null });
+  await pushBranch(a, t);
+  t = (await pushTarget(a))!;
+  assert.equal(t.upstream, "origin/main", "第一次推送后设好上游");
+  assert.equal(t.ahead, 0);
+
+  // 另一个克隆当作同事的机器
+  await git(base, ["clone", "-q", bare, "b"]);
+  const b = path.join(base, "b");
+  await git(b, ["config", "user.name", "Bob"]);
+  await git(b, ["config", "user.email", "bob@example.com"]);
+
+  write(a, "a.txt", "a2\n");
+  await git(a, ["commit", "-qam", "a2"]);
+  assert.equal((await pushTarget(a))!.ahead, 1);
+  await pushBranch(a, (await pushTarget(a))!);
+  assert.equal(await headOf(bare, "main"), await headOf(a));
+
+  await updateBranch(b, "main"); // 当前分支：pull --ff-only
+  assert.equal(await headOf(b), await headOf(a));
+
+  // a 上新建 dev 推上去；b 获取后签出远程分支
+  await createBranch(a, "dev", "main");
+  write(a, "dir/c.txt", "c-dev\n");
+  await git(a, ["commit", "-qam", "dev"]);
+  await pushBranch(a, (await pushTarget(a))!);
+  await fetchAll(b);
+  assert.equal(await checkoutRemoteBranch(b, "origin/dev"), "dev");
+  assert.equal((await getHead(b)).branch, "dev");
+  assert.equal((await pushTarget(b))!.upstream, "origin/dev", "签出的本地分支跟踪远程分支");
+
+  // a 的 main 再前进；b 停在 dev，更新非当前分支 main（不用切过去）
+  await checkoutBranch(a, "main");
+  write(a, "b.txt", "b2\n");
+  await git(a, ["commit", "-qam", "main 2"]);
+  await pushBranch(a, (await pushTarget(a))!);
+  await updateBranch(b, "main");
+  assert.equal(await headOf(b, "refs/heads/main"), await headOf(a, "main"));
+  assert.equal((await getHead(b)).branch, "dev", "更新别的分支不切换当前分支");
+
+  await assert.rejects(updateBranch(b, "no-such"), /没有上游/);
+  await deleteRemoteBranch(b, "origin/dev");
+  assert.equal((await git(bare, ["branch", "--list", "dev"])).trim(), "", "远程的 dev 已删除");
 });

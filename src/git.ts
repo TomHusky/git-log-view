@@ -550,25 +550,126 @@ export interface PushTarget {
   branch: string;
   /** 已有上游：origin/main；没有时为 null */
   upstream: string | null;
-  /** 没有上游时建议推到的远程 */
+  /** 推到哪个远程：有上游时是上游的远程，没有时用 origin（没有 origin 就用第一个） */
   remote: string | null;
-  /** 待推送的提交数（没有上游时是相对远程默认分支估算不了，为 null） */
+  /** 待推送的提交数（没有上游时为 null） */
   ahead: number | null;
 }
 
-export async function pushTarget(root: string): Promise<PushTarget | null> {
-  const { branch } = await getHead(root);
+/** 推送某个本地分支（不传就是当前分支）会推到哪里；游离 HEAD 返回 null */
+export async function pushTarget(root: string, branchName?: string): Promise<PushTarget | null> {
+  const branch = branchName ?? (await getHead(root)).branch;
   if (!branch) return null;
-  const upstream = (await gitOrNull(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]))?.trim() || null;
+  const upstream = (await gitOrNull(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", `${branch}@{u}`]))?.trim() || null;
   const remotes = ((await gitOrNull(root, ["remote"])) ?? "").split("\n").filter(Boolean);
   const remote = upstream ? upstream.slice(0, upstream.indexOf("/")) : remotes.includes("origin") ? "origin" : (remotes[0] ?? null);
   let ahead: number | null = null;
-  if (upstream) ahead = Number((await gitOrNull(root, ["rev-list", "--count", "@{u}..HEAD"]))?.trim() ?? 0);
+  if (upstream) ahead = Number((await gitOrNull(root, ["rev-list", "--count", `${upstream}..${branch}`]))?.trim() ?? 0);
   return { branch, upstream, remote, ahead };
 }
 
-/** 推送当前分支；没有上游时推到 remote 的同名分支并设为上游。 */
+/** 推送分支：有上游时推到上游，没有时推到 remote 的同名分支并设为上游。refspec 写全，推的一定是这个分支 */
 export async function pushBranch(root: string, target: PushTarget): Promise<void> {
-  const args = target.upstream ? ["push"] : ["push", "-u", target.remote!, target.branch];
-  await git(root, args, { timeoutMs: 180000 });
+  const args = target.upstream
+    ? ["push", target.remote!, `refs/heads/${target.branch}:refs/heads/${target.upstream.slice(target.remote!.length + 1)}`]
+    : ["push", "-u", target.remote!, `refs/heads/${target.branch}:refs/heads/${target.branch}`];
+  await git(root, args, NET);
+}
+
+// ---------------------------------------------------------------- 分支操作（Git Log 左边分支树的右键菜单）
+
+/** 网络操作（推送、拉取、删除远程分支）最多等 3 分钟 */
+const NET = { timeoutMs: 180000 };
+
+/** 分支名是否合法（git check-ref-format --branch），不合法时返回 git 的说法 */
+export async function checkBranchName(root: string, name: string): Promise<string | null> {
+  if (!name.trim()) return "分支名不能为空";
+  try {
+    await git(root, ["check-ref-format", "--branch", name]);
+    return null;
+  } catch {
+    return `「${name}」不是合法的分支名`;
+  }
+}
+
+export async function branchExists(root: string, name: string): Promise<boolean> {
+  return (await gitOrNull(root, ["rev-parse", "--verify", "-q", `refs/heads/${name}`])) !== null;
+}
+
+/** 签出本地分支 */
+export async function checkoutBranch(root: string, name: string): Promise<void> {
+  await git(root, ["switch", name]);
+}
+
+/** 签出远程分支：本地已有同名分支就签出它，否则新建一个跟踪这个远程分支的本地分支。返回本地分支名 */
+export async function checkoutRemoteBranch(root: string, remoteBranch: string): Promise<string> {
+  const local = remoteBranch.slice(remoteBranch.indexOf("/") + 1);
+  if (await branchExists(root, local)) await git(root, ["switch", local]);
+  else await git(root, ["switch", "--track", "-c", local, `refs/remotes/${remoteBranch}`]);
+  return local;
+}
+
+/** 签出某个提交（标签），HEAD 变成游离状态 */
+export async function checkoutDetached(root: string, rev: string): Promise<void> {
+  await git(root, ["switch", "--detach", rev]);
+}
+
+/** 从某个位置新建分支并签出 */
+export async function createBranch(root: string, name: string, start: string): Promise<void> {
+  await git(root, ["switch", "-c", name, start]);
+}
+
+export async function renameBranch(root: string, from: string, to: string): Promise<void> {
+  await git(root, ["branch", "-m", from, to]);
+}
+
+/** 删除本地分支；没有完全合并时 git 会拒绝，返回 "unmerged" 让界面问要不要强制删 */
+export async function deleteBranch(root: string, name: string, force: boolean): Promise<"ok" | "unmerged"> {
+  try {
+    await git(root, ["branch", force ? "-D" : "-d", name]);
+    return "ok";
+  } catch (e) {
+    if (!force && e instanceof GitError && /not fully merged/i.test(e.stderr)) return "unmerged";
+    throw e;
+  }
+}
+
+/** 删除远程分支 origin/x（会推送到远程） */
+export async function deleteRemoteBranch(root: string, remoteBranch: string): Promise<void> {
+  const i = remoteBranch.indexOf("/");
+  await git(root, ["push", remoteBranch.slice(0, i), "--delete", remoteBranch.slice(i + 1)], NET);
+}
+
+export async function deleteTag(root: string, name: string): Promise<void> {
+  await git(root, ["tag", "-d", name]);
+}
+
+/** 把某个分支 / 标签合并到当前分支；有冲突时返回 "conflict"（合并停在一半，冲突在左边「提交」视图里解决） */
+export async function mergeIntoCurrent(root: string, rev: string): Promise<"ok" | "conflict"> {
+  try {
+    await git(root, ["merge", "--no-edit", rev]);
+    return "ok";
+  } catch (e) {
+    if (await gitOrNull(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])) return "conflict";
+    throw e;
+  }
+}
+
+/**
+ * 更新本地分支（从它的上游拉取，只做快进）：
+ * 当前分支用 git pull --ff-only；别的分支用 git fetch <远程> <远程分支>:<本地分支>，不用切过去。
+ * 本地和上游分叉了快进不了时 git 会报错，交给界面提示。
+ */
+export async function updateBranch(root: string, name: string): Promise<void> {
+  const target = await pushTarget(root, name);
+  if (!target?.upstream) throw new GitError(`分支 ${name} 没有上游分支，不知道从哪里更新`, "", null);
+  const remoteBranch = target.upstream.slice(target.remote!.length + 1);
+  const current = (await getHead(root)).branch === name;
+  if (current) await git(root, ["pull", "--ff-only", target.remote!, remoteBranch], NET);
+  else await git(root, ["fetch", target.remote!, `refs/heads/${remoteBranch}:refs/heads/${name}`], NET);
+}
+
+/** 获取所有远程的更新，顺便清掉远程已删除的分支 */
+export async function fetchAll(root: string): Promise<void> {
+  await git(root, ["fetch", "--all", "--prune"], NET);
 }

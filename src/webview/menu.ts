@@ -12,6 +12,8 @@ export interface MenuItem {
   group?: string;
   /** 右侧的灰色说明 */
   hint?: string;
+  /** 在这一项上面画一条分隔线 */
+  separator?: boolean;
   title?: string;
 }
 
@@ -185,6 +187,7 @@ export class PopupMenu {
         group = item.group;
         if (group) this.list.appendChild(el("div", "menu-group", group));
       }
+      if (item.separator && i > 0 && !q) this.list.appendChild(el("div", "menu-sep"));
       const row = el("div", `menu-item${item.value === this.selected ? " selected" : ""}`);
       row.dataset.i = String(i);
       row.dataset.value = item.value;

@@ -29,6 +29,8 @@ export interface Ref {
   isDefault?: boolean;
 }
 
+export type BranchAction = "checkout" | "newBranch" | "merge" | "update" | "push" | "rename" | "delete" | "copy" | "fetch";
+
 export interface RepoInfo {
   root: string;
   /** 仓库下拉里显示的名字 */
@@ -108,6 +110,8 @@ export type ToHost =
   | { type: "loadMulti"; reqId: number; commits: { hash: string; parent: string | null }[] }
   | { type: "openDiff"; hash: string; parent: string | null; change: FileChange }
   | { type: "openWorkingFile"; path: string }
+  /** 分支树的右键菜单：ref 是完整引用名（refs/heads/x、refs/remotes/origin/x、refs/tags/v1）；fetch 时为空 */
+  | { type: "branchAction"; action: BranchAction; ref: string }
   | { type: "copy"; text: string }
   | { type: "refresh" }
   | { type: "testReport"; report: unknown };

@@ -768,6 +768,7 @@ svg.graph .plain {
 
 .files-header {
   flex: none;
+  user-select: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -783,6 +784,7 @@ svg.graph .plain {
   overflow: auto;
   outline: none;
   padding: 3px 0;
+  user-select: none; /* 双击打开差异时不要把文件名选中 */
 }
 
 .file-row {
@@ -1007,6 +1009,7 @@ a.hash:hover {
   overflow: auto;
   outline: none;
   padding-bottom: 6px;
+  user-select: none;
 }
 
 .b-row {

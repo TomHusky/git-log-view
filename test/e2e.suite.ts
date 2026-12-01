@@ -64,6 +64,7 @@ interface Report {
     message: string;
     domFileRows: string[];
     hasCompareSelect: boolean;
+    selectable: { files: string; branches: string; info: string };
     infoText: string;
   };
   toolbar: {
@@ -230,6 +231,53 @@ export async function run(): Promise<void> {
     assert.equal(r.branches.selected, "所有分支");
   });
 
+  await step("分支树右键菜单：按分支类型给出操作；签出切换当前分支；复制分支名", async () => {
+    let r = await act("branchMenu", "refs/heads/feature");
+    assert.deepEqual(r.menu.items, ["签出", "从「feature」新建分支…", "合并到当前分支（main）", "推送…", "重命名…", "删除…", "复制分支名"]);
+    await act("closeMenu");
+    // 当前分支：没有签出 / 合并 / 删除；有上游时可以更新
+    r = await act("branchMenu", "refs/heads/main");
+    assert.deepEqual(r.menu.items, ["从「main」新建分支…", "更新（从 origin/main 拉取）", "推送…", "重命名…", "复制分支名"]);
+    await act("closeMenu");
+    await act("clickBranch", "remote");
+    r = await act("branchMenu", "refs/remotes/origin/main");
+    assert.deepEqual(r.menu.items, ["签出（本地分支 main）", "从「origin/main」新建分支…", "合并到当前分支（main）", "删除远程分支…", "复制分支名", "获取所有远程（fetch）"]);
+    await act("closeMenu");
+    r = await act("branchMenu", "remote");
+    assert.deepEqual(r.menu.items, ["获取所有远程（fetch）"]);
+    await act("closeMenu");
+    await act("clickBranch", "remote");
+    await act("clickBranch", "tags");
+    r = await act("branchMenu", "refs/tags/v1");
+    assert.deepEqual(r.menu.items, ["签出（游离 HEAD）", "从「v1」新建分支…", "合并到当前分支（main）", "删除标签…", "复制标签名"]);
+    if (process.env.GLV_SHOT_DIR) {
+      await act("closeMenu");
+      await act("branchMenu", "refs/heads/feature");
+      await sleep(500);
+      await screenshot("branch-menu");
+    }
+    await act("closeMenu");
+    await act("clickBranch", "tags");
+    // 复制分支名
+    await act("branchMenu", "refs/heads/feature");
+    await act("menuClick", "copy");
+    const t0 = Date.now();
+    while ((await vscode.env.clipboard.readText()) !== "feature") {
+      if (Date.now() - t0 > 5000) throw new Error("没有复制到分支名");
+      await sleep(100);
+    }
+    // 签出 feature，再签出回 main
+    await act("branchMenu", "refs/heads/feature");
+    await act("menuClick", "checkout");
+    r = await until((x) => x.branches.current === "feature", "签出 feature");
+    assert.ok(r.branches.rows.includes("HEAD（当前分支） feature"), r.branches.rows.join(" | "));
+    r = await act("branchMenu", "refs/heads/main");
+    assert.equal(r.menu.items[0], "签出");
+    await act("menuClick", "checkout");
+    r = await until((x) => x.branches.current === "main ↗1", "签出回 main");
+    assert.equal(r.commitCount, 7);
+  });
+
   await step("下拉菜单：仓库在最左边；分支 / 日期 / 仓库菜单带分组、勾选、搜索，鼠标和键盘都能选；作者联想", async () => {
     let r = await act("report");
     assert.equal(r.toolbar.repoFirst, true, "仓库下拉应是过滤栏的第一个控件");
@@ -394,6 +442,10 @@ export async function run(): Promise<void> {
       `文件树：${r.details!.domFileRows.join(" | ")}`,
     );
     assert.ok(r.details!.domFileRows.some((t) => t.startsWith("▾ dir")), `应有 dir 目录行：${r.details!.domFileRows.join(" | ")}`);
+    // 双击文件不应选中文字；提交信息区仍可以选中复制
+    assert.equal(r.details!.selectable.files, "none");
+    assert.equal(r.details!.selectable.branches, "none");
+    assert.notEqual(r.details!.selectable.info, "none");
     // 和 IDEA 一样最上面是仓库根节点（仓库名 + 文件数），文件行尾没有 A / M / D 状态字母
     assert.equal(r.details!.domFileRows[0], "▾ alpha 2 个文件");
     assert.ok(!r.details!.domFileRows.some((t) => / [AMDR]$/.test(t)), `不应再有状态字母：${r.details!.domFileRows.join(" | ")}`);

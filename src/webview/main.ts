@@ -13,6 +13,7 @@ import {
   BRANCH_HEAD,
   type Commit,
   type CommitDetails,
+  type BranchAction,
   type FileChange,
   type LogQuery,
   type RangeChange,
@@ -501,6 +502,62 @@ branchTree.addEventListener("click", (e) => {
   if (row.dataset.value !== undefined) applyQuery({ ...query, branch: row.dataset.value });
   else if (!branchSearch.value.trim()) toggleBranchGroup(row.dataset.key!);
 });
+/** 在鼠标位置弹菜单：用一个 1×1 的隐形锚点 */
+function menuAt(x: number, y: number, items: MenuItem[], onPick: (v: string) => void): void {
+  const anchor = el("div", "menu-anchor");
+  anchor.style.cssText = `position:fixed;left:${x}px;top:${y - 4}px;width:1px;height:1px`;
+  document.body.appendChild(anchor);
+  new PopupMenu({ anchor, items, minWidth: 200, onPick, onClose: () => anchor.remove() }).open();
+}
+
+/** 分支树右键菜单的内容（和 IDEA 的分支菜单一样，按分支类型、是不是当前分支给出不同的操作） */
+function branchMenuItems(row: HTMLElement): MenuItem[] {
+  const key = row.dataset.key ?? "";
+  const fetch: MenuItem = { value: "fetch", label: "获取所有远程（fetch）" };
+  if (row.dataset.value === undefined) return key === "remote" || key.startsWith("remote/") ? [fetch] : [];
+  const ref = repo?.refs.find((r) => r.full === row.dataset.value);
+  if (!ref) return [];
+  const cur = repo?.headBranch ?? null;
+  const items: MenuItem[] = [];
+  const merge = (): void => {
+    if (cur && !(ref.type === "head" && ref.name === cur)) items.push({ value: "merge", label: `合并到当前分支（${cur}）`, separator: true });
+  };
+  if (ref.type === "head") {
+    const isCur = ref.name === cur;
+    if (!isCur) items.push({ value: "checkout", label: "签出" });
+    items.push({ value: "newBranch", label: `从「${ref.name}」新建分支…` });
+    merge();
+    if (ref.track && !ref.track.gone) items.push({ value: "update", label: `更新（从 ${ref.track.upstream} 拉取）`, separator: true });
+    items.push({ value: "push", label: "推送…", separator: !(ref.track && !ref.track.gone) });
+    items.push({ value: "rename", label: "重命名…", separator: true });
+    if (!isCur) items.push({ value: "delete", label: "删除…" });
+    items.push({ value: "copy", label: "复制分支名", separator: true });
+  } else if (ref.type === "remote") {
+    items.push({ value: "checkout", label: `签出（本地分支 ${ref.name.slice(ref.name.indexOf("/") + 1)}）` });
+    items.push({ value: "newBranch", label: `从「${ref.name}」新建分支…` });
+    merge();
+    items.push({ value: "delete", label: "删除远程分支…", separator: true });
+    items.push({ value: "copy", label: "复制分支名", separator: true });
+    items.push(fetch);
+  } else {
+    items.push({ value: "checkout", label: "签出（游离 HEAD）" });
+    items.push({ value: "newBranch", label: `从「${ref.name}」新建分支…` });
+    merge();
+    items.push({ value: "delete", label: "删除标签…", separator: true });
+    items.push({ value: "copy", label: "复制标签名", separator: true });
+  }
+  return items;
+}
+
+branchTree.addEventListener("contextmenu", (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>(".b-row");
+  if (!row) return;
+  e.preventDefault();
+  const items = branchMenuItems(row);
+  if (!items.length) return;
+  const full = row.dataset.value ?? "";
+  menuAt(e.clientX, e.clientY, items, (action) => send({ type: "branchAction", action: action as BranchAction, ref: full }));
+});
 branchSearch.addEventListener("input", renderBranches);
 branchSearch.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -599,7 +656,7 @@ function authorItems(): MenuItem[] {
   const items: MenuItem[] = [];
   // 「我」固定放第一项（IDEA 的 User 过滤也有 me）
   if (me && (!q || "me".startsWith(q) || "我".startsWith(q) || me.toLowerCase().includes(q))) {
-    items.push({ value: me, label: `我（${me}）`, hint: "me" });
+    items.push({ value: me, label: `我（${me}）` });
   }
   for (const n of authors) {
     if (items.length >= 13) break;
@@ -1566,6 +1623,13 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       }
       break;
     }
+    case "branchMenu": {
+      // 在分支树的某一行（按引用全名或分组键找）上右键
+      const row = [...branchTree.querySelectorAll<HTMLElement>(".b-row")].find((r) => (r.dataset.value ?? r.dataset.key) === arg);
+      const box = row?.getBoundingClientRect();
+      row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: (box?.left ?? 0) + 40, clientY: (box?.top ?? 0) + 10 }));
+      break;
+    }
     case "clearFilter":
       toolbar.querySelector<HTMLButtonElement>(`.clear-one[data-for="${arg as string}"]`)?.click();
       break;
@@ -1688,6 +1752,7 @@ function report(): unknown {
       message: details.message,
       domFileRows: [...filesEl.querySelectorAll<HTMLElement>(".file-row")].map(rowText),
       hasCompareSelect: !!filesHeader.querySelector(".dd"),
+      selectable: { files: getComputedStyle(filesEl).userSelect, branches: getComputedStyle(branchTree).userSelect, info: getComputedStyle(infoEl).userSelect },
       infoText: infoEl.innerText,
     },
     toolbar: {

@@ -15,7 +15,8 @@ export interface GitLogViewApi {
 
 export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   const repos = new RepoManager();
-  const provider = new LogViewProvider(context.extensionUri, repos);
+  const log = vscode.window.createOutputChannel("Git Log");
+  const provider = new LogViewProvider(context.extensionUri, repos, log);
 
   context.subscriptions.push(
     repos,
@@ -42,7 +43,6 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   );
 
   // ---------------------------------------------------------- 左侧「提交」视图
-  const log = vscode.window.createOutputChannel("Git Log");
   const changes = new ChangesModel(repos);
   const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, () => provider.currentRoot());
   context.subscriptions.push(
