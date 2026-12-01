@@ -38,6 +38,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     );
   }
 
+  get isVisible(): boolean {
+    return !!this.view?.visible;
+  }
+
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     this.ready = false;

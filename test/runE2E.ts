@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.join(userData, "User"), { recursive: true });
   fs.writeFileSync(
     path.join(userData, "User", "settings.json"),
-    JSON.stringify({ "window.newWindowDimensions": "maximized", "workbench.startupEditor": "none", "gitLogView.update.enabled": false }),
+    JSON.stringify({ "window.newWindowDimensions": "maximized", "workbench.startupEditor": "none", "gitLogView.update.enabled": false, "gitLogView.welcome.autoOpen": false }),
   );
 
   // SHOT_DIR=目录：通过 Chrome DevTools 协议给测试窗口截图（看界面用）

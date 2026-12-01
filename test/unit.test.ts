@@ -34,6 +34,7 @@ import {
 } from "../src/git";
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import * as http from "node:http";
+import { maybeWelcome } from "../src/welcome";
 import { downloadVsix, fetchRemoteVersion, githubRepo, isNewer, parseVersion, readRemoteFile } from "../src/update";
 import { fileIconName, folderIconName } from "../src/webview/fileIcons";
 import { ICON_SVG } from "../src/webview/fileIconData";
@@ -708,4 +709,21 @@ test("检测新版本（GitHub API 这条路）：读到文件就不碰 git；AP
   } finally {
     server.close();
   }
+});
+
+test("welcome：第一次打开视图，之后不再；关掉设置不打开也不记", async () => {
+  const store = new Map<string, unknown>();
+  const state = { get: <T>(k: string) => store.get(k) as T | undefined, update: async (k: string, v: unknown) => void store.set(k, v) };
+  let opened = 0;
+  const open = async (): Promise<void> => void opened++;
+  assert.equal(await maybeWelcome(state, false, open), false);
+  assert.equal(opened, 0);
+  assert.equal(await maybeWelcome(state, true, open), true);
+  assert.equal(await maybeWelcome(state, true, open), false);
+  assert.equal(opened, 1);
+  // 打开时出错：也已经记下，不会每次启动都来
+  const s2 = new Map<string, unknown>();
+  const st2 = { get: <T>(k: string) => s2.get(k) as T | undefined, update: async (k: string, v: unknown) => void s2.set(k, v) };
+  await assert.rejects(maybeWelcome(st2, true, async () => Promise.reject(new Error("x"))));
+  assert.equal(await maybeWelcome(st2, true, open), false);
 });

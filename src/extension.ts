@@ -5,6 +5,7 @@ import { LogViewProvider } from "./logView";
 import { RepoManager } from "./repos";
 import { Updater } from "./updater";
 import { REV_SCHEME, RevisionFs } from "./revisionFs";
+import { maybeWelcome } from "./welcome";
 
 export interface GitLogViewApi {
   /** 仅供 e2e 测试使用 */
@@ -13,6 +14,8 @@ export interface GitLogViewApi {
   changes: ChangesModel;
   commitView: CommitViewProvider;
   updater: Updater;
+  /** 第一次启动自动打开视图（测试里直接调） */
+  welcome: () => Promise<boolean>;
 }
 
 export function activate(context: vscode.ExtensionContext): GitLogViewApi {
@@ -66,7 +69,21 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
 
   void repos.ready();
   updater.start();
-  return { provider, repos, changes, commitView, updater };
+
+  const welcome = (): Promise<boolean> =>
+    maybeWelcome(
+      context.globalState,
+      vscode.workspace.getConfiguration("gitLogView").get<boolean>("welcome.autoOpen", true),
+      async () => {
+        // 先开底部面板，最后聚焦 Commit：侧边栏停在 Commit 视图上
+        await vscode.commands.executeCommand(`${LogViewProvider.viewId}.focus`);
+        await vscode.commands.executeCommand(`${CommitViewProvider.viewId}.focus`);
+      },
+    ).catch((e) => (log.appendLine(`welcome: ${String(e)}`), false));
+  // 等 VS Code 把界面布局好再开，免得被还原窗口时的布局盖掉
+  const t = setTimeout(() => void welcome(), 2000);
+  context.subscriptions.push({ dispose: () => clearTimeout(t) });
+  return { provider, repos, changes, commitView, updater, welcome };
 }
 
 /** 菜单传进来的参数：资源管理器 / 编辑器是 Uri，源代码管理视图是带 resourceUri 的对象。 */

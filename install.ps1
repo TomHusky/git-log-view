@@ -32,7 +32,11 @@ if (-not (Test-Path $vsix)) {
 try {
   & $cli --install-extension $vsix --force
   if ($LASTEXITCODE -ne 0) { throw "安装失败" }
-  Write-Host "已安装。请在 VS Code 里运行 Developer: Reload Window。"
+  Write-Host "已安装 Git Log View。接下来："
+  Write-Host "  1. 在 VS Code 里运行 Developer: Reload Window（Ctrl+Shift+P）"
+  Write-Host "  2. 最左边的活动栏里多一个 Commit 图标（带横线的小圆点，在扩展图标下面）：点它看未提交的改动、勾选并提交"
+  Write-Host "  3. 第一次启动会自动打开底部的 Git Log 面板（分支树 + 提交列表 + 变更文件）；以后运行 Git Log: Open Git Log，或点 Commit 视图里 Amend 那一行最右边的日志图标"
+  Write-Host "  需要用 VS Code 打开一个 Git 仓库才有内容。"
 } finally {
   if ($tmp) { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }

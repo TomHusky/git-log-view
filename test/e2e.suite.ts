@@ -784,6 +784,20 @@ export async function run(): Promise<void> {
     await cfg.update("enabled", false, vscode.ConfigurationTarget.Global);
   });
 
+  await step("装好后第一次启动：自动打开 Commit 视图和 Git Log 面板，只做一次", async () => {
+    const cfg = vscode.workspace.getConfiguration("gitLogView");
+    await cfg.update("welcome.autoOpen", true, vscode.ConfigurationTarget.Global);
+    try {
+      assert.equal(await api.welcome(), true, "第一次应该打开");
+      for (let i = 0; i < 100 && !(api.provider.viewStatus().visible && api.commitView.isVisible); i++) await sleep(100);
+      assert.ok(api.provider.viewStatus().visible, "Git Log 面板应已打开");
+      assert.ok(api.commitView.isVisible, "Commit 视图应已打开");
+      assert.equal(await api.welcome(), false, "第二次不再打开");
+    } finally {
+      await cfg.update("welcome.autoOpen", undefined, vscode.ConfigurationTarget.Global);
+    }
+  });
+
   await step("切换仓库 + 分页加载 + 虚拟滚动（1000 个提交）", async () => {
     let r = await until((x) => x.root === fx.bulk && x.commitCount > 0, "切到 bulk 仓库", () => act("selectRepo", fx.bulk));
     assert.equal(r.commitCount, 400);
