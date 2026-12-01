@@ -12,6 +12,8 @@ export interface MenuItem {
   group?: string;
   /** 右侧的灰色说明 */
   hint?: string;
+  /** 选中这一项后，下拉按钮上显示的文字（默认就是 label；比如「Any Time」选中时按钮上只写「Date」） */
+  buttonLabel?: string;
   /** 在这一项上面画一条分隔线 */
   separator?: boolean;
   title?: string;
@@ -62,7 +64,7 @@ export class PopupMenu {
       const input = document.createElement("input");
       input.type = "text";
       input.className = "menu-search";
-      input.placeholder = "搜索…";
+      input.placeholder = "Search…";
       input.spellcheck = false;
       input.addEventListener("input", () => this.render(true));
       this.search = input;
@@ -199,7 +201,7 @@ export class PopupMenu {
       if (item.hint) row.appendChild(el("div", "menu-hint", item.hint));
       this.list.appendChild(row);
     });
-    if (!this.visible.length) this.list.appendChild(el("div", "menu-empty", this.opts.emptyText ?? "没有匹配的项"));
+    if (!this.visible.length) this.list.appendChild(el("div", "menu-empty", this.opts.emptyText ?? "No matches"));
     if (resetActive) {
       const sel = this.visible.findIndex((i) => i.value === this.selected);
       this.active = this.opts.capture === false ? -1 : sel >= 0 ? sel : this.search ? 0 : -1;
@@ -347,7 +349,7 @@ export class Dropdown {
 
   private refresh(): void {
     const item = this.items.find((i) => i.value === this.current);
-    this.labelEl.textContent = item?.label ?? this.opts.placeholder ?? "";
-    this.el.title = item?.title ? `${this.opts.title}：${item.title}` : this.opts.title;
+    this.labelEl.textContent = item?.buttonLabel ?? item?.label ?? this.opts.placeholder ?? "";
+    this.el.title = item?.title ? `${this.opts.title}: ${item.title}` : this.opts.title;
   }
 }

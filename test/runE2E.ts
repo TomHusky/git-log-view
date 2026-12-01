@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { runTests } from "@vscode/test-electron";
-import { makeBulkRepo, makeBusyRepo, makeFixtureRepo, tmpDir } from "./fixture";
+import { makeBulkRepo, makeBusyRepo, makeFixtureRepo, makeUpdateRemote, tmpDir } from "./fixture";
 
 async function main(): Promise<void> {
   const base = tmpDir("glv-e2e-");
@@ -14,6 +14,11 @@ async function main(): Promise<void> {
   // 截图时再加一个分支多、来回合并的仓库，看真实效果
   const busy = process.env.SHOT_DIR ? path.join(base, "funny-games") : "";
   if (busy) makeBusyRepo(busy);
+  const mk = (d: string): string => (fs.mkdirSync(d, { recursive: true }), d);
+  // 假的「发布仓库」：一个版本比当前新（99.0.0），一个和当前一样，用来测更新检测，不连真正的 GitHub
+  const current = (JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "package.json"), "utf8")) as { version: string }).version;
+  const newer = makeUpdateRemote(mk(path.join(base, "update-newer")), "99.0.0");
+  const same = makeUpdateRemote(mk(path.join(base, "update-same")), current);
   const workspace = path.join(base, "test.code-workspace");
   const folders = [{ path: fx.root }, { path: bulk }, ...(busy ? [{ path: busy }] : [])];
   fs.writeFileSync(workspace, JSON.stringify({ folders }));
@@ -26,7 +31,7 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.join(userData, "User"), { recursive: true });
   fs.writeFileSync(
     path.join(userData, "User", "settings.json"),
-    JSON.stringify({ "window.newWindowDimensions": "maximized", "workbench.startupEditor": "none" }),
+    JSON.stringify({ "window.newWindowDimensions": "maximized", "workbench.startupEditor": "none", "gitLogView.update.enabled": false }),
   );
 
   // SHOT_DIR=目录：通过 Chrome DevTools 协议给测试窗口截图（看界面用）
@@ -38,7 +43,7 @@ async function main(): Promise<void> {
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(__dirname, "e2e.suite.js"),
     extensionTestsEnv: {
-      GLV_FIXTURE: JSON.stringify({ ...fx, bulk, busy }),
+      GLV_FIXTURE: JSON.stringify({ ...fx, bulk, busy, update: { newer: newer.url, same: same.url, vsix: newer.vsix.toString("base64") } }),
       GLV_SHOT_DIR: shotDir ?? "",
       GLV_CDP_PORT: cdpPort,
       GLV_WIDE_SHOT: process.env.GLV_WIDE_SHOT ?? "",

@@ -51,7 +51,7 @@ export interface GitOptions {
   timeoutMs?: number;
 }
 
-function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<Buffer> {
+export function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(gitPath, [...BASE_ARGS, ...args], {
       cwd,
@@ -71,7 +71,7 @@ function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<
     child.stderr.on("data", (d: Buffer) => err.push(d));
     child.on("error", (e) => {
       clearTimeout(timer);
-      reject(new GitError(`无法运行 git：${e.message}`, "", null));
+      reject(new GitError(`Failed to run git: ${e.message}`, "", null));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -79,7 +79,7 @@ function gitBuffer(cwd: string, args: string[], opts: GitOptions = {}): Promise<
         resolve(Buffer.concat(out));
       } else {
         const stderr = Buffer.concat(err).toString("utf8").trim();
-        const msg = timedOut ? `git ${args[0]} 超时（${Math.round(opts.timeoutMs! / 1000)} 秒）` : stderr || `git ${args[0]} 退出码 ${code}`;
+        const msg = timedOut ? `git ${args[0]} timed out after ${Math.round(opts.timeoutMs! / 1000)}s` : stderr || `git ${args[0]} exited with code ${code}`;
         reject(new GitError(msg, stderr, code));
       }
     });
@@ -471,13 +471,13 @@ export async function commitChanges(
 ): Promise<string> {
   const untracked = opts.changes.filter((c) => c.status === "?").map((c) => c.path);
   const paths = [...new Set(opts.changes.flatMap(changePaths))];
-  if (!paths.length && !opts.amend) throw new GitError("没有勾选要提交的文件", "", null);
-  if (!opts.message.trim()) throw new GitError("提交信息不能为空", "", null);
+  if (!paths.length && !opts.amend) throw new GitError("No files selected to commit", "", null);
+  if (!opts.message.trim()) throw new GitError("Commit message is empty", "", null);
 
   // 合并进行中：git 不允许只提交部分文件（partial commit），勾选的文件（含解决完的冲突）加进暂存区后整体提交成合并提交
   const merging = !!(await gitOrNull(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]))?.trim();
   if (merging) {
-    if (opts.amend) throw new GitError("正在合并，不能修订上次提交", "", null);
+    if (opts.amend) throw new GitError("Cannot amend while a merge is in progress", "", null);
     for (const c of opts.changes.filter((x) => x.status === "U")) {
       let text = "";
       try {
@@ -485,7 +485,7 @@ export async function commitChanges(
       } catch {
         continue; // 冲突里被删掉的一方
       }
-      if (/^<{7}( |$)/m.test(text) && /^>{7}( |$)/m.test(text)) throw new GitError(`${c.path} 里还有冲突标记，请先解决`, "", null);
+      if (/^<{7}( |$)/m.test(text) && /^>{7}( |$)/m.test(text)) throw new GitError(`${c.path} still has conflict markers; resolve them first`, "", null);
     }
   }
 
@@ -583,12 +583,12 @@ const NET = { timeoutMs: 180000 };
 
 /** 分支名是否合法（git check-ref-format --branch），不合法时返回 git 的说法 */
 export async function checkBranchName(root: string, name: string): Promise<string | null> {
-  if (!name.trim()) return "分支名不能为空";
+  if (!name.trim()) return "Branch name is empty";
   try {
     await git(root, ["check-ref-format", "--branch", name]);
     return null;
   } catch {
-    return `「${name}」不是合法的分支名`;
+    return `"${name}" is not a valid branch name`;
   }
 }
 
@@ -662,7 +662,7 @@ export async function mergeIntoCurrent(root: string, rev: string): Promise<"ok" 
  */
 export async function updateBranch(root: string, name: string): Promise<void> {
   const target = await pushTarget(root, name);
-  if (!target?.upstream) throw new GitError(`分支 ${name} 没有上游分支，不知道从哪里更新`, "", null);
+  if (!target?.upstream) throw new GitError(`Branch ${name} has no upstream to update from`, "", null);
   const remoteBranch = target.upstream.slice(target.remote!.length + 1);
   const current = (await getHead(root)).branch === name;
   if (current) await git(root, ["pull", "--ff-only", target.remote!, remoteBranch], NET);

@@ -188,7 +188,7 @@ export class ChangesModel implements vscode.Disposable {
 // ---------------------------------------------------------------- 操作
 
 /** openWorkingDiff 打开的差异标签的标题后缀，用来认出它们（Git Log 里的历史差异标题不是这个格式） */
-const WORKING_DIFF_TITLE = /\((HEAD ↔ 工作区|新文件|已删除)\)$/;
+const WORKING_DIFF_TITLE = /\((HEAD ↔ Working Tree|New File|Deleted)\)$/;
 
 /** 左边「提交」视图打开的差异现在还有没有开着的标签 */
 export function workingDiffOpen(): boolean {
@@ -210,6 +210,6 @@ export async function openWorkingDiff(root: string, change: WorkingChange): Prom
   const left =
     change.status === "A" || change.status === "?" || !head ? revUri(root, change.path, "") : revUri(root, change.oldPath ?? change.path, head);
   const right = change.status === "D" ? revUri(root, change.path, "") : file;
-  const what = change.status === "?" || change.status === "A" ? "新文件" : change.status === "D" ? "已删除" : "HEAD ↔ 工作区";
+  const what = change.status === "?" || change.status === "A" ? "New File" : change.status === "D" ? "Deleted" : "HEAD ↔ Working Tree";
   await vscode.commands.executeCommand("vscode.diff", left, right, `${name} (${what})`, { preview: true });
 }

@@ -1,8 +1,8 @@
 {
   "name": "git-log-view",
   "displayName": "Git Log View",
-  "description": "IDEA 风格的 Git：底部 Git Log（分支树、分支图、过滤、变更文件、原生 diff、文件历史）+ 左侧提交视图（勾选文件提交、修订、推送、回滚）",
-  "version": "0.5.2",
+  "description": "IntelliJ IDEA-style Git for VS Code: a Git Log panel (branch tree, commit graph, filters, changed files, native diff, file history) and a Commit view (commit selected files, amend, push, rollback)",
+  "version": "0.7.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -26,7 +26,7 @@
       "activitybar": [
         {
           "id": "gitLogCommit",
-          "title": "提交",
+          "title": "Commit",
           "icon": "media/commit.svg"
         }
       ],
@@ -49,7 +49,7 @@
       "gitLogCommit": [
         {
           "id": "gitLogView.commit",
-          "name": "提交",
+          "name": "Commit",
           "type": "webview"
         }
       ]
@@ -57,24 +57,29 @@
     "commands": [
       {
         "command": "gitLogView.open",
-        "title": "打开 Git Log",
+        "title": "Open Git Log",
         "category": "Git Log"
       },
       {
         "command": "gitLogView.refresh",
-        "title": "刷新",
+        "title": "Refresh",
         "category": "Git Log",
         "icon": "$(refresh)"
       },
       {
         "command": "gitLogView.showFileHistory",
-        "title": "显示文件历史 (Git Log)",
+        "title": "Show History (Git Log)",
         "category": "Git Log",
         "icon": "$(history)"
       },
       {
         "command": "gitLogView.commit.open",
-        "title": "提交…",
+        "title": "Commit…",
+        "category": "Git Log"
+      },
+      {
+        "command": "gitLogView.checkForUpdates",
+        "title": "Check for Updates",
         "category": "Git Log"
       }
     ],
@@ -120,6 +125,29 @@
           "when": "resourceScheme == file"
         }
       ]
+    },
+    "configuration": {
+      "title": "Git Log View",
+      "properties": {
+        "gitLogView.update.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Check for a newer version of this extension in the background (at startup and every 6 hours). Uses your local git and credentials; nothing else is sent."
+        },
+        "gitLogView.update.repository": {
+          "type": "string",
+          "default": "git@github.com:TomHusky/git-log-view.git",
+          "scope": "machine",
+          "description": "Git repository that publishes this extension. Its package.json version is compared with the installed one, and release/git-log-view.vsix is installed when newer."
+        },
+        "gitLogView.update.branch": {
+          "type": "string",
+          "default": "main",
+          "scope": "machine",
+          "description": "Branch of the repository to check."
+        }
+      }
     }
   },
   "scripts": {

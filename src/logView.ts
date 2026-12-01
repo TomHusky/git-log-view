@@ -106,7 +106,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     await this.repos.ready();
     const found = await this.repos.rootFor(uri.fsPath);
     if (!found) {
-      void vscode.window.showWarningMessage(`${path.basename(uri.fsPath)} 不在 git 仓库里`);
+      void vscode.window.showWarningMessage(`${path.basename(uri.fsPath)} is not in a git repository`);
       return;
     }
     let isFile = true;
@@ -140,7 +140,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   /** e2e 测试用：让 webview 执行一个动作并回报界面状态。 */
   testCommand(action: string, arg?: unknown, timeoutMs = 10000): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`webview 没有响应测试动作 ${action}`)), timeoutMs);
+      const timer = setTimeout(() => reject(new Error(`Webview did not respond to test action ${action}`)), timeoutMs);
       this.testWaiter = (r) => {
         clearTimeout(timer);
         resolve(r);
@@ -201,7 +201,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     try {
       state = await this.computeState(root);
     } catch (e) {
-      void vscode.window.showErrorMessage(`读取仓库失败：${(e as Error).message}`);
+      void vscode.window.showErrorMessage(`Failed to read repository: ${(e as Error).message}`);
       return;
     }
     if (root !== this.root) return; // 期间又切了仓库
@@ -273,19 +273,9 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         const left = parent && change.status !== "A" ? revUri(root, change.oldPath ?? change.path, parent) : revUri(root, change.path, "");
         const right = change.status === "D" ? revUri(root, change.path, "") : revUri(root, change.path, hash);
         const name = path.posix.basename(change.path);
-        const title = `${name} (${parent ? parent.slice(0, 8) : "空"} ↔ ${hash.slice(0, 8)})`;
+        const title = `${name} (${parent ? parent.slice(0, 8) : "empty"} ↔ ${hash.slice(0, 8)})`;
         await vscode.commands.executeCommand("vscode.diff", left, right, title, { preview: true });
         this.updateDiffOpen();
-        break;
-      }
-      case "openWorkingFile": {
-        if (!this.root) return;
-        const file = path.join(this.root, m.path);
-        if (!fs.existsSync(file)) {
-          void vscode.window.showWarningMessage(`工作区里已经没有 ${m.path}`);
-          return;
-        }
-        await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
         break;
       }
       case "branchAction":
@@ -293,7 +283,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         break;
       case "copy":
         await vscode.env.clipboard.writeText(m.text);
-        vscode.window.setStatusBarMessage(`已复制 ${m.text.length > 40 ? m.text.slice(0, 40) + "…" : m.text}`, 2000);
+        vscode.window.setStatusBarMessage(`Copied ${m.text.length > 40 ? m.text.slice(0, 40) + "…" : m.text}`, 2000);
         break;
       case "testReport":
         this.testWaiter?.(m.report);
@@ -308,7 +298,7 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     const root = this.root;
     if (!root) return;
     if (action === "fetch") {
-      await this.runGit("获取所有远程", root, () => fetchAll(root), "已获取所有远程的更新");
+      await this.runGit("Fetch all remotes", root, () => fetchAll(root), "Fetched all remotes");
       return;
     }
     const ref = this.state?.refs.find((r) => r.full === full);
@@ -318,68 +308,68 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     switch (action) {
       case "copy":
         await vscode.env.clipboard.writeText(name);
-        vscode.window.setStatusBarMessage(`已复制 ${name}`, 2000);
+        vscode.window.setStatusBarMessage(`Copied ${name}`, 2000);
         return;
       case "checkout":
-        if (ref.type === "head") await this.runGit(`签出 ${name}`, root, () => checkoutBranch(root, name), `已签出 ${name}`);
-        else if (ref.type === "remote") await this.runGit(`签出 ${name}`, root, async () => void (await checkoutRemoteBranch(root, name)), `已签出 ${name.slice(name.indexOf("/") + 1)}（跟踪 ${name}）`);
-        else await this.runGit(`签出 ${name}`, root, () => checkoutDetached(root, name), `已签出标签 ${name}（游离 HEAD）`);
+        if (ref.type === "head") await this.runGit(`Checkout ${name}`, root, () => checkoutBranch(root, name), `Checked out ${name}`);
+        else if (ref.type === "remote") await this.runGit(`Checkout ${name}`, root, async () => void (await checkoutRemoteBranch(root, name)), `Checked out ${name.slice(name.indexOf("/") + 1)} (tracking ${name})`);
+        else await this.runGit(`Checkout ${name}`, root, () => checkoutDetached(root, name), `Checked out tag ${name} (detached HEAD)`);
         return;
       case "newBranch": {
         const suggestion = ref.type === "remote" ? name.slice(name.indexOf("/") + 1) : "";
         const newName = await vscode.window.showInputBox({
-          title: `从 ${name} 新建分支`,
-          prompt: "新分支会立即签出",
+          title: `New Branch from ${name}`,
+          prompt: "The new branch will be checked out",
           value: suggestion,
           validateInput: (v) => checkBranchName(root, v.trim()),
         });
         if (!newName?.trim()) return;
-        await this.runGit(`新建分支 ${newName.trim()}`, root, () => createBranch(root, newName.trim(), ref.full), `已新建并签出 ${newName.trim()}`);
+        await this.runGit(`Create branch ${newName.trim()}`, root, () => createBranch(root, newName.trim(), ref.full), `Created and checked out ${newName.trim()}`);
         return;
       }
       case "rename": {
         const newName = await vscode.window.showInputBox({
-          title: `重命名分支 ${name}`,
+          title: `Rename Branch ${name}`,
           value: name,
           validateInput: (v) => (v.trim() === name ? null : checkBranchName(root, v.trim())),
         });
         if (!newName?.trim() || newName.trim() === name) return;
-        await this.runGit(`重命名 ${name}`, root, () => renameBranch(root, name, newName.trim()), `已重命名为 ${newName.trim()}`);
+        await this.runGit(`Rename ${name}`, root, () => renameBranch(root, name, newName.trim()), `Renamed to ${newName.trim()}`);
         return;
       }
       case "merge": {
         if (!current) {
-          void vscode.window.showWarningMessage("当前不在任何分支上（游离 HEAD），不能合并");
+          void vscode.window.showWarningMessage("HEAD is detached; check out a branch before merging");
           return;
         }
         let result = "ok" as "ok" | "conflict"; // 在回调里赋值，不让 TS 收窄成 "ok"
-        const ok = await this.runGit(`合并 ${name} 到 ${current}`, root, async () => void (result = await mergeIntoCurrent(root, ref.full)));
+        const ok = await this.runGit(`Merge ${name} into ${current}`, root, async () => void (result = await mergeIntoCurrent(root, ref.full)));
         if (!ok) return;
         if (result === "conflict") {
-          void vscode.window.showWarningMessage(`合并 ${name} 有冲突：在左侧「提交」视图里解决冲突、勾选文件后提交（放弃合并：git merge --abort）`);
-        } else vscode.window.setStatusBarMessage(`$(check) 已把 ${name} 合并到 ${current}`, 5000);
+          void vscode.window.showWarningMessage(`Merging ${name} produced conflicts. Resolve them in the Commit view, select the files and commit (or run git merge --abort).`);
+        } else vscode.window.setStatusBarMessage(`$(check) Merged ${name} into ${current}`, 5000);
         return;
       }
       case "update":
-        await this.runGit(`更新 ${name}`, root, () => updateBranch(root, name), `已更新 ${name}`, true, (e) =>
+        await this.runGit(`Update ${name}`, root, () => updateBranch(root, name), `Updated ${name}`, true, (e) =>
           e instanceof GitError && /fast-forward|non-fast-forward|diverg|Not possible/i.test(e.stderr)
-            ? `${name} 和上游已经分叉，不能直接快进；请签出后合并或变基`
+            ? `${name} has diverged from its upstream and cannot be fast-forwarded; check it out and merge or rebase`
             : undefined,
         );
         return;
       case "push": {
         const target = await pushTarget(root, name);
         if (!target?.remote) {
-          void vscode.window.showWarningMessage("没有配置远程仓库，不能推送");
+          void vscode.window.showWarningMessage("No remote configured, cannot push");
           return;
         }
         // 推送是发到别人也能看到的地方，先确认目标
         const question = target.upstream
-          ? `推送 ${target.ahead ?? 0} 个提交到 ${target.upstream}？`
-          : `分支 ${name} 还没有上游分支。推送到 ${target.remote}/${name} 并设为上游？`;
-        if ((await vscode.window.showInformationMessage(question, { modal: true }, "推送")) !== "推送") return;
-        await this.runGit(`推送 ${name}`, root, () => pushBranch(root, target), `已推送 ${name}`, true, (e) =>
-          e instanceof GitError && /rejected|non-fast-forward|fetch first/i.test(e.stderr) ? "远程有你本地没有的提交，请先更新再推送" : undefined,
+          ? `Push ${target.ahead ?? 0} commit${target.ahead === 1 ? "" : "s"} to ${target.upstream}?`
+          : `Branch ${name} has no upstream. Push to ${target.remote}/${name} and set it as upstream?`;
+        if ((await vscode.window.showInformationMessage(question, { modal: true }, "Push")) !== "Push") return;
+        await this.runGit(`Push ${name}`, root, () => pushBranch(root, target), `Pushed ${name}`, true, (e) =>
+          e instanceof GitError && /rejected|non-fast-forward|fetch first/i.test(e.stderr) ? "the remote has commits you don't have; update first" : undefined,
         );
         return;
       }
@@ -393,33 +383,33 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     const name = ref.name;
     if (ref.type === "head") {
       if (name === current) {
-        void vscode.window.showWarningMessage("不能删除当前分支，请先签出别的分支");
+        void vscode.window.showWarningMessage("Cannot delete the current branch; check out another branch first");
         return;
       }
-      if ((await vscode.window.showWarningMessage(`删除本地分支 ${name}？`, { modal: true }, "删除")) !== "删除") return;
+      if ((await vscode.window.showWarningMessage(`Delete local branch ${name}?`, { modal: true }, "Delete")) !== "Delete") return;
       let result = "ok" as "ok" | "unmerged";
-      if (!(await this.runGit(`删除 ${name}`, root, async () => void (result = await deleteBranch(root, name, false))))) return;
+      if (!(await this.runGit(`Delete ${name}`, root, async () => void (result = await deleteBranch(root, name, false))))) return;
       if (result === "unmerged") {
         const force = await vscode.window.showWarningMessage(
-          `分支 ${name} 还有没合并到其他分支的提交，强制删除后这些提交可能找不回来。仍然删除？`,
+          `Branch ${name} has commits that are not merged anywhere else and may be lost. Delete it anyway?`,
           { modal: true },
-          "强制删除",
+          "Force Delete",
         );
-        if (force !== "强制删除") return;
-        if (!(await this.runGit(`删除 ${name}`, root, async () => void (await deleteBranch(root, name, true))))) return;
+        if (force !== "Force Delete") return;
+        if (!(await this.runGit(`Delete ${name}`, root, async () => void (await deleteBranch(root, name, true))))) return;
       }
-      vscode.window.setStatusBarMessage(`$(trash) 已删除 ${name}`, 4000);
+      vscode.window.setStatusBarMessage(`$(trash) Deleted ${name}`, 4000);
     } else if (ref.type === "remote") {
       const ok = await vscode.window.showWarningMessage(
-        `删除远程分支 ${name}？`,
-        { modal: true, detail: "会从远程仓库上删掉，其他人也看不到这个分支了。" },
-        "删除远程分支",
+        `Delete remote branch ${name}?`,
+        { modal: true, detail: "It will be removed from the remote repository for everyone." },
+        "Delete Remote Branch",
       );
-      if (ok !== "删除远程分支") return;
-      await this.runGit(`删除远程分支 ${name}`, root, () => deleteRemoteBranch(root, name), `已删除远程分支 ${name}`, true);
+      if (ok !== "Delete Remote Branch") return;
+      await this.runGit(`Delete remote branch ${name}`, root, () => deleteRemoteBranch(root, name), `Deleted remote branch ${name}`, true);
     } else {
-      if ((await vscode.window.showWarningMessage(`删除本地标签 ${name}？`, { modal: true, detail: "只删本地，远程上的标签不受影响。" }, "删除")) !== "删除") return;
-      await this.runGit(`删除标签 ${name}`, root, () => deleteTag(root, name), `已删除标签 ${name}`);
+      if ((await vscode.window.showWarningMessage(`Delete local tag ${name}?`, { modal: true, detail: "Only the local tag is deleted; the remote tag is not affected." }, "Delete")) !== "Delete") return;
+      await this.runGit(`Delete tag ${name}`, root, () => deleteTag(root, name), `Deleted tag ${name}`);
     }
   }
 
@@ -437,15 +427,15 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   ): Promise<boolean> {
     this.log.appendLine(`[${title}] ${root}`);
     try {
-      if (progress) await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `正在${title}…` }, fn);
+      if (progress) await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…` }, fn);
       else await fn();
       if (done) vscode.window.setStatusBarMessage(`$(check) ${done}`, 5000);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      this.log.appendLine(`[错误] ${title}\n${msg}`);
+      this.log.appendLine(`[error] ${title}\n${msg}`);
       const first = explain?.(e) ?? msg.split("\n").find((l) => l.trim()) ?? msg;
-      void vscode.window.showErrorMessage(`${title}失败：${first}`, "查看输出").then((pick) => {
+      void vscode.window.showErrorMessage(`${title} failed: ${first}`, "Show Output").then((pick) => {
         if (pick) this.log.show(true);
       });
       return false;

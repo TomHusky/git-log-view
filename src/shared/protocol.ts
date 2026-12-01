@@ -109,7 +109,6 @@ export type ToHost =
   | { type: "loadDetails"; reqId: number; hash: string; parentIndex: number }
   | { type: "loadMulti"; reqId: number; commits: { hash: string; parent: string | null }[] }
   | { type: "openDiff"; hash: string; parent: string | null; change: FileChange }
-  | { type: "openWorkingFile"; path: string }
   /** 分支树的右键菜单：ref 是完整引用名（refs/heads/x、refs/remotes/origin/x、refs/tags/v1）；fetch 时为空 */
   | { type: "branchAction"; action: BranchAction; ref: string }
   | { type: "copy"; text: string }
@@ -176,6 +175,8 @@ export type CommitToHost =
   | { type: "amendToggled"; on: boolean; message: string }
   /** 打开底部的 Git Log 面板 */
   | { type: "openLog" }
+  /** 点工具栏上的更新按钮：确认后下载并安装新版本 */
+  | { type: "installUpdate" }
   | { type: "testReport"; report: unknown };
 
 /** 扩展 -> 「提交」视图 webview */
@@ -186,4 +187,6 @@ export type CommitToWebview =
   | { type: "focus" }
   /** 左边某个文件的差异是否开着：开着时单击别的文件直接切换差异 */
   | { type: "diffOpen"; open: boolean }
+  /** 有新版本时 info 不为 null，工具栏显示更新按钮 */
+  | { type: "update"; info: { version: string; current: string } | null }
   | { type: "test"; action: string; arg?: unknown };

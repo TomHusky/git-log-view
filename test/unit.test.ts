@@ -33,10 +33,12 @@ import {
   updateBranch,
 } from "../src/git";
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
+import * as http from "node:http";
+import { downloadVsix, fetchRemoteVersion, githubRepo, isNewer, parseVersion, readRemoteFile } from "../src/update";
 import { fileIconName, folderIconName } from "../src/webview/fileIcons";
 import { ICON_SVG } from "../src/webview/fileIconData";
 import { BRANCH_ALL, BRANCH_HEAD, type LogQuery } from "../src/shared/protocol";
-import { isolateGitConfig, makeFixtureRepo, makeWorkRepo, tmpDir } from "./fixture";
+import { isolateGitConfig, makeFixtureRepo, makeUpdateRemote, makeWorkRepo, tmpDir } from "./fixture";
 
 // ------------------------------------------------------------------ 分支图
 
@@ -393,8 +395,8 @@ test("提交：重命名带上新旧两个路径；删除；amend 只改信息�
   assert.equal(await show(root, "HEAD:b.txt"), "b1\n", "amend 只改信息，不应带进已暂存的 b");
   assert.equal((await git(root, ["rev-list", "--count", "HEAD"])).trim(), "2", "amend 不新增提交");
 
-  await assert.rejects(commitChanges(root, { message: "x", changes: [], amend: false }), /没有勾选/);
-  await assert.rejects(commitChanges(root, { message: "  ", changes: await getStatus(root), amend: false }), /不能为空/);
+  await assert.rejects(commitChanges(root, { message: "x", changes: [], amend: false }), /No files selected/);
+  await assert.rejects(commitChanges(root, { message: "  ", changes: await getStatus(root), amend: false }), /message is empty/);
 });
 
 test("回滚：修改和删除恢复成 HEAD，新增的取消跟踪但文件留在磁盘，重命名还原", async () => {
@@ -446,8 +448,8 @@ test("提交：合并冲突时整体提交成合并提交；还有冲突标记�
     status.map((c) => `${c.status} ${c.path}`),
     ["U a.txt", "M b.txt"],
   );
-  await assert.rejects(commitChanges(root, { message: "merge", changes: status, amend: false }), /冲突标记/);
-  await assert.rejects(commitChanges(root, { message: "merge", changes: status, amend: true }), /正在合并/);
+  await assert.rejects(commitChanges(root, { message: "merge", changes: status, amend: false }), /conflict markers/);
+  await assert.rejects(commitChanges(root, { message: "merge", changes: status, amend: true }), /merge is in progress/);
   write(root, "a.txt", "resolved\n");
   status = await getStatus(root);
   await commitChanges(root, { message: "Merge branch 'other'", changes: status, amend: false });
@@ -533,8 +535,8 @@ const headOf = async (root: string, ref = "HEAD"): Promise<string> => (await git
 test("分支操作：新建 / 签出 / 重命名 / 合并（含冲突）/ 删除（未合并时要强制）/ 分支名校验", async () => {
   const root = workRepo();
   assert.equal(await checkBranchName(root, "feat/ok-1"), null);
-  assert.match((await checkBranchName(root, "bad..name")) ?? "", /不是合法的分支名/);
-  assert.match((await checkBranchName(root, "  ")) ?? "", /不能为空/);
+  assert.match((await checkBranchName(root, "bad..name")) ?? "", /not a valid branch name/);
+  assert.match((await checkBranchName(root, "  ")) ?? "", /name is empty/);
 
   await createBranch(root, "feat/x", "main");
   assert.equal((await getHead(root)).branch, "feat/x");
@@ -613,7 +615,97 @@ test("分支操作：推送（无上游时设上游）/ 更新当前和非当前
   assert.equal(await headOf(b, "refs/heads/main"), await headOf(a, "main"));
   assert.equal((await getHead(b)).branch, "dev", "更新别的分支不切换当前分支");
 
-  await assert.rejects(updateBranch(b, "no-such"), /没有上游/);
+  await assert.rejects(updateBranch(b, "no-such"), /no upstream/);
   await deleteRemoteBranch(b, "origin/dev");
   assert.equal((await git(bare, ["branch", "--list", "dev"])).trim(), "", "远程的 dev 已删除");
+});
+
+// ------------------------------------------------------------------ 检测新版本
+
+test("版本比较：只有远程版本严格更新才算有更新，解析不了的不打扰", () => {
+  assert.deepEqual(parseVersion("0.6.10"), [0, 6, 10]);
+  assert.equal(parseVersion("0.6"), null);
+  assert.equal(parseVersion("1.0.0-beta"), null);
+  assert.equal(isNewer("0.6.1", "0.6.0"), true);
+  assert.equal(isNewer("0.10.0", "0.9.9"), true, "按数字比，不是按字符串");
+  assert.equal(isNewer("1.0.0", "0.99.99"), true);
+  assert.equal(isNewer("0.6.0", "0.6.0"), false);
+  assert.equal(isNewer("0.5.9", "0.6.0"), false);
+  assert.equal(isNewer("garbage", "0.6.0"), false);
+  assert.equal(isNewer("0.6.1", "dev"), false);
+});
+
+test("仓库地址：认出 GitHub 的 owner / repo（SSH、HTTPS、带 .git 或不带），其它地址返回 null", () => {
+  assert.deepEqual(githubRepo("git@github.com:TomHusky/git-log-view.git"), { owner: "TomHusky", repo: "git-log-view" });
+  assert.deepEqual(githubRepo("https://github.com/TomHusky/git-log-view"), { owner: "TomHusky", repo: "git-log-view" });
+  assert.deepEqual(githubRepo("https://github.com/TomHusky/git-log-view.git/"), { owner: "TomHusky", repo: "git-log-view" });
+  assert.deepEqual(githubRepo("ssh://git@github.com/a/b.git"), { owner: "a", repo: "b" });
+  assert.equal(githubRepo("git@gitlab.com:a/b.git"), null);
+  assert.equal(githubRepo("file:///tmp/x.git"), null);
+});
+
+test("检测新版本（本地 git 这条路）：读版本号、取安装包；再发布后能发现；远程有问题时报错", async () => {
+  const base = tmpDir("glv-update-");
+  const remote = makeUpdateRemote(base, "9.1.0");
+  const o = { url: remote.url, branch: "main", cacheDir: path.join(base, "cache") };
+  assert.equal(await fetchRemoteVersion(o), "9.1.0");
+  const out = path.join(base, "out", "x.vsix");
+  await downloadVsix(o, out);
+  assert.deepEqual(fs.readFileSync(out), remote.vsix);
+
+  // 发布 9.2.0 后，同一个缓存仓库再检测就是新版本
+  const work = path.join(base, "update-work");
+  fs.writeFileSync(path.join(work, "package.json"), JSON.stringify({ name: "git-log-view", version: "9.2.0" }));
+  fs.writeFileSync(path.join(work, "release", "git-log-view.vsix"), Buffer.concat([Buffer.from([0x50, 0x4b]), Buffer.alloc(2000, 7)]));
+  await git(work, ["commit", "-qam", "release 9.2.0"]);
+  await git(work, ["push", "-q", path.join(base, "update-remote.git"), "main"]);
+  assert.equal(await fetchRemoteVersion(o), "9.2.0");
+  await downloadVsix(o, out);
+  assert.equal(fs.readFileSync(out)[2], 7);
+
+  await assert.rejects(fetchRemoteVersion({ ...o, url: `file://${base}/nope.git` }));
+  await assert.rejects(fetchRemoteVersion({ ...o, branch: "no-such-branch" }));
+
+  // 远程上的安装包不是 zip（空文件 / 被改坏）时拒绝安装
+  fs.writeFileSync(path.join(work, "release", "git-log-view.vsix"), "not a zip");
+  await git(work, ["commit", "-qam", "bad vsix"]);
+  await git(work, ["push", "-q", path.join(base, "update-remote.git"), "main"]);
+  await assert.rejects(downloadVsix(o, out), /not a valid VSIX/);
+});
+
+test("检测新版本（GitHub API 这条路）：读到文件就不碰 git；API 不可用（私有仓库返回 404）时退回本地 git；两边都不行时错误里有两边的原因", async () => {
+  const base = tmpDir("glv-api-");
+  const remote = makeUpdateRemote(base, "9.3.0");
+  // 本地假的 GitHub API：公开仓库 Pub/pub 有 package.json 9.9.9；其它仓库一律 404（和私有仓库匿名访问一样）
+  const seen: string[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.url ?? "");
+    if (req.url?.startsWith("/repos/Pub/pub/contents/package.json?ref=main")) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ encoding: "base64", content: Buffer.from(JSON.stringify({ version: "9.9.9" })).toString("base64") }));
+    } else {
+      res.statusCode = 404;
+      res.end("{}");
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const apiBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const cache = path.join(base, "cache");
+    // 公开仓库：走 API，不会动缓存仓库
+    assert.equal(await fetchRemoteVersion({ url: "https://github.com/Pub/pub", branch: "main", cacheDir: cache, apiBase }), "9.9.9");
+    assert.equal(fs.existsSync(cache), false, "API 成功时不应该用 git");
+    // 私有仓库：API 返回 404 后会退回本机 git；这个测试里 git 也取不到（没有这个仓库），所以错误信息要带两边的原因
+    await assert.rejects(
+      readRemoteFile({ url: "https://github.com/Priv/priv", branch: "main", cacheDir: path.join(base, "cache2"), apiBase }, "package.json"),
+      /GitHub API: HTTP 404; git: /,
+    );
+    assert.ok(seen.some((u) => u.startsWith("/repos/Priv/priv/contents/package.json")));
+    // 非 GitHub 地址不会去问 API
+    seen.length = 0;
+    assert.equal(await fetchRemoteVersion({ url: remote.url, branch: "main", cacheDir: path.join(base, "cache3"), apiBase }), "9.3.0");
+    assert.deepEqual(seen, []);
+  } finally {
+    server.close();
+  }
 });

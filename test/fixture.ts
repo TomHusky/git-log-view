@@ -263,3 +263,29 @@ export function makeBusyRepo(root: string): void {
   run(["remote", "add", "origin", path.join(path.dirname(root), "no-such-remote.git")]);
   run(["branch", "-q", "--set-upstream-to=origin/master", "master"]);
 }
+
+/**
+ * 造一个「发布仓库」：裸仓库，main 分支上有 package.json（给定版本）和 release/git-log-view.vsix（一段以 PK 开头的假安装包）。
+ * 返回 file:// 地址（浅取要求用 file:// 才生效）和假安装包的内容。
+ */
+export function makeUpdateRemote(base: string, version: string): { url: string; vsix: Buffer } {
+  const bare = path.join(base, "update-remote.git");
+  const work = path.join(base, "update-work");
+  fs.mkdirSync(work, { recursive: true });
+  const env = makeEnv(base);
+  const run = (args: string[], cwd: string): void => {
+    execFileSync("git", args, { cwd, env });
+  };
+  run(["init", "-q", "--bare", "-b", "main", bare], base);
+  run(["init", "-q", "-b", "main"], work);
+  run(["config", "user.name", "Release"], work);
+  run(["config", "user.email", "release@example.com"], work);
+  fs.writeFileSync(path.join(work, "package.json"), JSON.stringify({ name: "git-log-view", version }));
+  fs.mkdirSync(path.join(work, "release"), { recursive: true });
+  const vsix = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(`fake vsix ${version} `.repeat(200))]);
+  fs.writeFileSync(path.join(work, "release", "git-log-view.vsix"), vsix);
+  run(["add", "-A"], work);
+  run(["commit", "-q", "-m", `release ${version}`], work);
+  run(["push", "-q", bare, "main"], work);
+  return { url: `file://${bare}`, vsix };
+}

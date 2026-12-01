@@ -8,6 +8,7 @@ import * as vscode from "vscode";
 import { openWorkingDiff, workingDiffOpen, type ChangesModel } from "./changes";
 import { commitChanges, GitError, lastCommitMessage, pushBranch, pushTarget, rollbackChanges } from "./git";
 import type { RepoManager } from "./repos";
+import type { Updater } from "./updater";
 import type { CommitSnapshot, CommitToHost, CommitToWebview, FileRef, WorkingChange } from "./shared/protocol";
 
 export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -27,9 +28,11 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     private readonly log: vscode.OutputChannel,
     /** Git Log 里当前显示的仓库 */
     private readonly currentRoot: () => string | null,
+    private readonly updater: Updater,
   ) {
     this.disposables.push(
       model.onDidChange(() => this.pushSnapshot()),
+      updater.onDidChange((info) => this.post({ type: "update", info })),
       // 差异标签开了 / 关了：告诉界面，开着时单击别的文件就直接切换差异
       vscode.window.tabGroups.onDidChangeTabs(() => this.updateDiffOpen()),
     );
@@ -62,7 +65,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   /** e2e 测试用：让界面执行一个动作并回报状态。 */
   testCommand(action: string, arg?: unknown, timeoutMs = 10000): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`提交视图没有响应测试动作 ${action}`)), timeoutMs);
+      const timer = setTimeout(() => reject(new Error(`Commit view did not respond to test action ${action}`)), timeoutMs);
       this.testWaiter = (r) => {
         clearTimeout(timer);
         resolve(r);
@@ -101,7 +104,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   private pushSnapshot(): void {
     if (this.view) {
       const { total } = this.model.counts();
-      this.view.badge = total ? { value: total, tooltip: `${total} 个未提交的改动` } : undefined;
+      this.view.badge = total ? { value: total, tooltip: `${total} uncommitted change${total === 1 ? "" : "s"}` } : undefined;
     }
     this.post({ type: "snapshot", snapshot: this.snapshot() });
   }
@@ -116,6 +119,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         this.pending = [];
         this.pushSnapshot();
         this.updateDiffOpen(true);
+        this.post({ type: "update", info: this.updater.available });
         for (const q of queued) if (q.type !== "snapshot") this.post(q);
         break;
       }
@@ -140,7 +144,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       case "openFile": {
         const file = path.join(m.item.root, m.item.path);
         if (!fs.existsSync(file)) {
-          void vscode.window.showWarningMessage(`${m.item.path} 已经被删除`);
+          void vscode.window.showWarningMessage(`${m.item.path} has been deleted`);
           break;
         }
         await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file));
@@ -159,6 +163,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         if (root) this.post({ type: "setMessage", message: await lastCommitMessage(root) });
         break;
       }
+      case "installUpdate":
+        // 和 claude-chat 点横幅一样：重新查一次，有新版本弹确认框 -> 下载安装
+        await this.updater.check(false);
+        break;
       case "openLog":
         await vscode.commands.executeCommand("gitLogView.open");
         break;
@@ -202,23 +210,23 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       if (c.status === "A" || c.status === "R") added++;
     }
     if (!count) {
-      void vscode.window.showInformationMessage("没有可回滚的改动（未跟踪和冲突的文件不能回滚）");
+      void vscode.window.showInformationMessage("Nothing to roll back (unversioned and conflicted files cannot be rolled back)");
       return;
     }
     const names = [...work.values()].flat().map((c) => c.path);
     const detail =
-      (names.length <= 8 ? names.join("\n") : `${names.slice(0, 8).join("\n")}\n…等 ${names.length} 个`) +
-      (added ? "\n\n新增的文件会变成未跟踪，文件本身留在磁盘上。" : "");
-    const ok = await vscode.window.showWarningMessage(`回滚 ${count} 个文件的改动？未提交的修改会丢失。`, { modal: true, detail }, "回滚");
-    if (ok !== "回滚") return;
+      (names.length <= 8 ? names.join("\n") : `${names.slice(0, 8).join("\n")}\n…and ${names.length - 8} more`) +
+      (added ? "\n\nAdded files become unversioned; the files stay on disk." : "");
+    const ok = await vscode.window.showWarningMessage(`Roll back changes in ${count} file${count === 1 ? "" : "s"}? Uncommitted changes will be lost.`, { modal: true, detail }, "Rollback");
+    if (ok !== "Rollback") return;
     try {
       for (const [root, cs] of work) {
-        this.log.appendLine(`[回滚] ${root}：${cs.map((c) => c.path).join(", ")}`);
+        this.log.appendLine(`[rollback] ${root}: ${cs.map((c) => c.path).join(", ")}`);
         await rollbackChanges(root, cs);
       }
-      vscode.window.setStatusBarMessage(`$(discard) 已回滚 ${count} 个文件`, 4000);
+      vscode.window.setStatusBarMessage(`$(discard) Rolled back ${count} file${count === 1 ? "" : "s"}`, 4000);
     } catch (e) {
-      this.reportError("回滚失败", e);
+      this.reportError("Rollback failed", e);
     } finally {
       await this.model.refresh();
     }
@@ -231,17 +239,17 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     if (this.busy) return false;
     const selected = this.model.checked();
     if (!message.trim()) {
-      void vscode.window.showWarningMessage("请填写提交信息");
+      void vscode.window.showWarningMessage("Enter a commit message");
       return false;
     }
     if (!selected.size) {
       if (!amend) {
-        void vscode.window.showWarningMessage("请先在上面勾选要提交的文件");
+        void vscode.window.showWarningMessage("Select the files to commit first");
         return false;
       }
       const root = this.amendRoot();
       if (!root) {
-        void vscode.window.showWarningMessage("有多个仓库，请先在 Git Log 里切到要修订的仓库，或勾选那个仓库里的文件");
+        void vscode.window.showWarningMessage("Multiple repositories: switch Git Log to the repository to amend, or select files in it");
         return false;
       }
       selected.set(root, []);
@@ -252,13 +260,13 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     const committed: string[] = [];
     try {
       for (const [root, changes] of selected) {
-        this.log.appendLine(`[提交] ${root}${amend ? "（修订上次提交）" : ""}：${changes.map((c) => c.path).join(", ") || "只改信息"}`);
+        this.log.appendLine(`[commit] ${root}${amend ? " (amend)" : ""}: ${changes.map((c) => c.path).join(", ") || "message only"}`);
         const hash = await commitChanges(root, { message, changes, amend });
         committed.push(root);
-        this.log.appendLine(`[提交] 完成 ${hash}`);
+        this.log.appendLine(`[commit] done ${hash}`);
       }
     } catch (e) {
-      this.reportError(committed.length ? `部分仓库已提交，其余失败` : "提交失败", e);
+      this.reportError(committed.length ? "Some repositories were committed, the rest failed" : "Commit failed", e);
       return false;
     } finally {
       this.busy = false;
@@ -267,7 +275,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     }
     this.post({ type: "committed" });
     const subject = message.trim().split("\n")[0];
-    vscode.window.setStatusBarMessage(`$(check) 已提交：${subject}`, 5000);
+    vscode.window.setStatusBarMessage(`$(check) Committed: ${subject}`, 5000);
     if (push) for (const root of committed) await this.push(root, amend);
     return true;
   }
@@ -276,36 +284,36 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     const label = this.repos.list().find((r) => r.root === root)?.label ?? root;
     const target = await pushTarget(root);
     if (!target) {
-      void vscode.window.showWarningMessage(`${label}：当前不在任何分支上（游离 HEAD），不能推送`);
+      void vscode.window.showWarningMessage(`${label}: HEAD is detached, nothing to push`);
       return;
     }
     if (!target.remote) {
-      void vscode.window.showWarningMessage(`${label}：没有配置远程仓库，不能推送`);
+      void vscode.window.showWarningMessage(`${label}: no remote configured, cannot push`);
       return;
     }
     // 推送是发到别人也能看到的地方，先确认目标（IDEA 也会弹推送对话框）
     const question = target.upstream
-      ? `推送 ${target.ahead ?? 0} 个提交到 ${target.upstream}？`
-      : `分支 ${target.branch} 还没有上游分支。推送到 ${target.remote}/${target.branch} 并设为上游？`;
-    const ok = await vscode.window.showInformationMessage(question, { modal: true, detail: `仓库：${label}` }, "推送");
-    if (ok !== "推送") return;
+      ? `Push ${target.ahead ?? 0} commit${target.ahead === 1 ? "" : "s"} to ${target.upstream}?`
+      : `Branch ${target.branch} has no upstream. Push to ${target.remote}/${target.branch} and set it as upstream?`;
+    const ok = await vscode.window.showInformationMessage(question, { modal: true, detail: `Repository: ${label}` }, "Push");
+    if (ok !== "Push") return;
     this.busy = true;
     this.pushSnapshot();
     try {
       await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `正在推送 ${target.branch}…` },
+        { location: vscode.ProgressLocation.Notification, title: `Pushing ${target.branch}…` },
         () => pushBranch(root, target),
       );
-      this.log.appendLine(`[推送] ${root} ${target.branch} 完成`);
-      vscode.window.setStatusBarMessage(`$(cloud-upload) 已推送 ${target.branch}`, 5000);
+      this.log.appendLine(`[push] ${root} ${target.branch} done`);
+      vscode.window.setStatusBarMessage(`$(cloud-upload) Pushed ${target.branch}`, 5000);
     } catch (e) {
       const rejected = e instanceof GitError && /rejected|non-fast-forward|fetch first/i.test(e.stderr);
       const hint = rejected
         ? amended
-          ? "修订了已经推送过的提交，需要强制推送（请在终端执行 git push --force-with-lease）"
-          : "远程有你本地没有的提交，请先拉取（git pull）再推送"
+          ? "the amended commit was already pushed; force-push it (git push --force-with-lease in a terminal)"
+          : "the remote has commits you don't have; update (git pull) first"
         : "";
-      this.reportError(`推送失败${hint ? `：${hint}` : ""}`, e);
+      this.reportError(`Push failed${hint ? `: ${hint}` : ""}`, e);
     } finally {
       this.busy = false;
       await this.model.refresh();
@@ -316,9 +324,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   /** 钩子、推送的输出可能很长：通知里只放第一行，完整内容写到输出面板 */
   private reportError(title: string, e: unknown): void {
     const msg = e instanceof Error ? e.message : String(e);
-    this.log.appendLine(`[错误] ${title}\n${msg}`);
+    this.log.appendLine(`[error] ${title}\n${msg}`);
     const first = msg.split("\n").find((l) => l.trim()) ?? msg;
-    void vscode.window.showErrorMessage(`${title}：${first}`, "查看输出").then((pick) => {
+    void vscode.window.showErrorMessage(`${title}: ${first}`, "Show Output").then((pick) => {
       if (pick) this.log.show(true);
     });
   }
@@ -336,7 +344,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link href="${menu}" rel="stylesheet">
 <link href="${style}" rel="stylesheet">
-<title>提交</title>
+<title>Commit</title>
 </head>
 <body>
 <div id="app"></div>

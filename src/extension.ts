@@ -3,6 +3,7 @@ import { ChangesModel } from "./changes";
 import { CommitViewProvider } from "./commitView";
 import { LogViewProvider } from "./logView";
 import { RepoManager } from "./repos";
+import { Updater } from "./updater";
 import { REV_SCHEME, RevisionFs } from "./revisionFs";
 
 export interface GitLogViewApi {
@@ -11,6 +12,7 @@ export interface GitLogViewApi {
   repos: RepoManager;
   changes: ChangesModel;
   commitView: CommitViewProvider;
+  updater: Updater;
 }
 
 export function activate(context: vscode.ExtensionContext): GitLogViewApi {
@@ -35,7 +37,7 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
     vscode.commands.registerCommand("gitLogView.showFileHistory", (arg?: unknown) => {
       const uri = resolveUri(arg) ?? vscode.window.activeTextEditor?.document.uri;
       if (!uri || uri.scheme !== "file") {
-        void vscode.window.showWarningMessage("请在资源管理器或编辑器里选中一个文件");
+        void vscode.window.showWarningMessage("Select a file in the Explorer or an editor first");
         return;
       }
       return provider.showFileHistory(uri);
@@ -44,14 +46,17 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
 
   // ---------------------------------------------------------- 左侧「提交」视图
   const changes = new ChangesModel(repos);
-  const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, () => provider.currentRoot());
+  const updater = new Updater(context, log);
+  const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, () => provider.currentRoot(), updater);
   context.subscriptions.push(
     log,
     changes,
     commitView,
+    updater,
     vscode.window.registerWebviewViewProvider(CommitViewProvider.viewId, commitView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
+    vscode.commands.registerCommand("gitLogView.checkForUpdates", () => updater.check(false)),
     vscode.commands.registerCommand("gitLogView.commit.open", async () => {
       // 视图自带的 .focus 命令负责打开视图；再把光标放进提交信息框
       await vscode.commands.executeCommand(`${CommitViewProvider.viewId}.focus`);
@@ -60,7 +65,8 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   );
 
   void repos.ready();
-  return { provider, repos, changes, commitView };
+  updater.start();
+  return { provider, repos, changes, commitView, updater };
 }
 
 /** 菜单传进来的参数：资源管理器 / 编辑器是 Uri，源代码管理视图是带 resourceUri 的对象。 */

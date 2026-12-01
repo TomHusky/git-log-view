@@ -69,17 +69,22 @@ function toolBtn(name: IconName, title: string, onClick: () => void): HTMLButton
   b.addEventListener("click", onClick);
   return b;
 }
-const refreshBtn = toolBtn("refresh", "刷新", () => send({ type: "refresh" }));
-const rollbackBtn = toolBtn("rollback", "回滚选中的文件（没有选中时回滚勾选的）", () => rollback());
-const groupBtn = toolBtn("tree", "按目录分组", () => {
+const refreshBtn = toolBtn("refresh", "Refresh", () => send({ type: "refresh" }));
+const rollbackBtn = toolBtn("rollback", "Rollback (selected files, or checked files when nothing is selected)", () => rollback());
+const groupBtn = toolBtn("tree", "Group by Directory", () => {
   persist.group = persist.group === "flat" ? "tree" : "flat";
   save();
   render();
 });
-const expandBtn = toolBtn("expand", "全部展开", () => setAllCollapsed(false));
-const collapseBtn = toolBtn("collapse", "全部折叠", () => setAllCollapsed(true));
+const expandBtn = toolBtn("expand", "Expand All", () => setAllCollapsed(false));
+const collapseBtn = toolBtn("collapse", "Collapse All", () => setAllCollapsed(true));
 const sep = el("span", "tool-sep");
-toolbar.append(refreshBtn, rollbackBtn, sep, groupBtn, expandBtn, collapseBtn);
+// 有新版本时才出现，在工具栏最右边（逻辑和 claude-chat 的更新提示一样：点一下重新检查，确认后下载安装）
+const updateBtn = el("button", "update-btn");
+updateBtn.type = "button";
+updateBtn.hidden = true;
+updateBtn.addEventListener("click", () => send({ type: "installUpdate" }));
+toolbar.append(refreshBtn, rollbackBtn, sep, groupBtn, expandBtn, collapseBtn, el("span", "tool-spacer"), updateBtn);
 
 const changesEl = el("div", "changes");
 changesEl.tabIndex = 0;
@@ -91,22 +96,22 @@ const amendRow = el("div", "amend-row");
 const amendLabel = el("label", "amend");
 const amendChk = el("input");
 amendChk.type = "checkbox";
-amendLabel.append(amendChk, el("span", "amend-text", "修订上次提交"));
-amendLabel.title = "把勾选的改动和新的提交信息合并到上一个提交里（git commit --amend）";
+amendLabel.append(amendChk, el("span", "amend-text", "Amend"));
+amendLabel.title = "Add the checked changes and the new message to the last commit (git commit --amend)";
 const historyBtn = el("button", "tool history");
 historyBtn.type = "button";
-historyBtn.title = "打开 Git Log（提交记录）";
+historyBtn.title = "Open Git Log";
 historyBtn.appendChild(icon("log"));
 amendRow.append(amendLabel, historyBtn);
 
 const msg = el("textarea", "message");
-msg.placeholder = "提交信息";
+msg.placeholder = "Commit Message";
 msg.spellcheck = false;
 
 const info = el("div", "info");
 const buttons = el("div", "buttons");
-const commitBtn = el("button", "primary", "提交");
-const pushBtn = el("button", "secondary", "提交并推送…");
+const commitBtn = el("button", "primary", "Commit");
+const pushBtn = el("button", "secondary", "Commit and Push…");
 commitBtn.title = `${isMac ? "⌘" : "Ctrl"}+Enter`;
 buttons.append(commitBtn, pushBtn);
 msgPane.append(amendRow, msg, info, buttons);
@@ -144,9 +149,9 @@ interface RowNode {
 }
 
 const GROUPS: { id: string; label: string; test: (c: ChangeRow) => boolean }[] = [
-  { id: "conflicts", label: "冲突", test: (c) => c.status === "U" },
-  { id: "changes", label: "更改", test: (c) => c.status !== "U" && c.status !== "?" },
-  { id: "untracked", label: "未跟踪的文件", test: (c) => c.status === "?" },
+  { id: "conflicts", label: "Merge Conflicts", test: (c) => c.status === "U" },
+  { id: "changes", label: "Changes", test: (c) => c.status !== "U" && c.status !== "?" },
+  { id: "untracked", label: "Unversioned Files", test: (c) => c.status === "?" },
 ];
 /** 一个分组最多画这么多行（node_modules 没忽略时未跟踪文件可能有几万个） */
 const GROUP_CAP = 1500;
@@ -172,7 +177,7 @@ function buildNodes(): RowNode[] {
         key: repoKey,
         depth: 0,
         label: repo.label,
-        dim: repo.error ? `出错：${repo.error}` : (repo.branch ?? "游离 HEAD"),
+        dim: repo.error ? `Error: ${repo.error}` : (repo.branch ?? "detached HEAD"),
         files: repo.changes.map((c) => ({ root: repo.root, path: c.path })),
         checked: triState(repo.changes),
         collapsed: collapsed.has(repoKey),
@@ -289,13 +294,13 @@ function render(): void {
 
   changesEl.textContent = "";
   const total = snap.repos.reduce((n, r) => n + r.changes.length, 0);
-  if (snap.repos.length === 0) changesEl.appendChild(el("div", "empty", "当前工作区没有 git 仓库"));
-  else if (total === 0) changesEl.appendChild(el("div", "empty", "没有未提交的改动"));
+  if (snap.repos.length === 0) changesEl.appendChild(el("div", "empty", "No git repository in this workspace"));
+  else if (total === 0) changesEl.appendChild(el("div", "empty", "No uncommitted changes"));
   for (const n of nodes) changesEl.appendChild(buildRow(n));
   changesEl.scrollTop = keepScroll;
 
   groupBtn.replaceChildren(icon(persist.group === "flat" ? "tree" : "list"));
-  groupBtn.title = persist.group === "flat" ? "按目录分组" : "平铺显示";
+  groupBtn.title = persist.group === "flat" ? "Group by Directory" : "Flat List";
   groupBtn.classList.toggle("on", persist.group === "tree");
   expandBtn.disabled = collapseBtn.disabled = !nodes.some((n) => n.collapsed !== undefined);
   rollbackBtn.disabled = total === 0 || snap.busy;
@@ -308,7 +313,7 @@ function buildRow(n: RowNode): HTMLElement {
   r.style.paddingLeft = `${4 + n.depth * 16}px`;
   if (n.more) {
     r.classList.add("more");
-    r.appendChild(el("span", "dim", `…另外 ${n.more} 个文件未显示（勾选分组会包含它们）`));
+    r.appendChild(el("span", "dim", `…${n.more} more files not shown (checking the group includes them)`));
     return r;
   }
   if (n.collapsed !== undefined) {
@@ -329,7 +334,7 @@ function buildRow(n: RowNode): HTMLElement {
   }
   const name = el("span", "name", n.label);
   r.appendChild(name);
-  if (n.count !== undefined) r.appendChild(el("span", "count", `${n.count} 个文件`));
+  if (n.count !== undefined) r.appendChild(el("span", "count", `${n.count} file${n.count === 1 ? "" : "s"}`));
   if (n.dim) {
     const d = el("span", "dim", n.dim);
     d.title = n.dim;
@@ -337,7 +342,7 @@ function buildRow(n: RowNode): HTMLElement {
   }
   if (n.kind === "file") {
     const st = n.row!.status;
-    r.title = `${{ A: "新增", M: "修改", D: "删除", R: "重命名", T: "类型变更", U: "冲突", "?": "未跟踪" }[st]}：${n.row!.oldPath ? `${n.row!.oldPath} → ` : ""}${n.row!.path}\n双击查看差异`;
+    r.title = `${{ A: "Added", M: "Modified", D: "Deleted", R: "Renamed", T: "Type changed", U: "Conflict", "?": "Unversioned" }[st]}: ${n.row!.oldPath ? `${n.row!.oldPath} → ` : ""}${n.row!.path}\nDouble-click to show the diff`;
   }
   return r;
 }
@@ -357,14 +362,14 @@ function refreshState(): void {
   const { checked, total } = checkedCount();
   const hasRepo = snap.repos.length > 0;
   if (!hasRepo) info.textContent = "";
-  else if (snap.busy) info.textContent = "正在处理…";
-  else if (total === 0) info.textContent = amendChk.checked ? "没有改动，修订时只改提交信息" : "";
-  else info.textContent = `已勾选 ${checked} / ${total} 个文件`;
+  else if (snap.busy) info.textContent = "Working…";
+  else if (total === 0) info.textContent = amendChk.checked ? "No changes: amend will only edit the message" : "";
+  else info.textContent = `${checked} of ${total} file${total === 1 ? "" : "s"} checked`;
   const canCommit = hasRepo && !snap.busy && msg.value.trim() !== "" && (checked > 0 || amendChk.checked);
   commitBtn.disabled = !canCommit;
   pushBtn.disabled = !canCommit;
-  commitBtn.textContent = amendChk.checked ? "修订提交" : "提交";
-  pushBtn.textContent = amendChk.checked ? "修订并推送…" : "提交并推送…";
+  commitBtn.textContent = amendChk.checked ? "Amend Commit" : "Commit";
+  pushBtn.textContent = amendChk.checked ? "Amend and Push…" : "Commit and Push…";
   msg.disabled = snap.busy;
 }
 
@@ -483,14 +488,14 @@ changesEl.addEventListener("contextmenu", (e) => {
   const single = sel.length === 1;
   const items: MenuItem[] = [];
   if (single) {
-    items.push({ value: "diff", label: "查看差异", hint: "Enter" });
-    if (n.row.status !== "D") items.push({ value: "open", label: "打开文件" });
-    items.push({ value: "history", label: "文件历史" });
+    items.push({ value: "diff", label: "Show Diff", hint: "Enter" });
+    if (n.row.status !== "D") items.push({ value: "open", label: "Open File" });
+    items.push({ value: "history", label: "Show History" });
   }
-  items.push({ value: "check", label: sel.length > 1 ? `勾选 ${sel.length} 个文件` : "勾选" });
-  items.push({ value: "uncheck", label: sel.length > 1 ? `取消勾选 ${sel.length} 个文件` : "取消勾选" });
+  items.push({ value: "check", label: sel.length > 1 ? `Check ${sel.length} Files` : "Check" });
+  items.push({ value: "uncheck", label: sel.length > 1 ? `Uncheck ${sel.length} Files` : "Uncheck" });
   if (sel.some((f) => nodeByKey(keyOf(f.root, f.path))?.row?.status !== "?" && nodeByKey(keyOf(f.root, f.path))?.row?.status !== "U")) {
-    items.push({ value: "rollback", label: sel.length > 1 ? `回滚 ${sel.length} 个文件…` : "回滚…" });
+    items.push({ value: "rollback", label: sel.length > 1 ? `Rollback ${sel.length} Files…` : "Rollback…" });
   }
   menuAt(e.clientX, e.clientY, items, (v) => {
     if (v === "diff") send({ type: "openDiff", item: sel[0] });
@@ -618,6 +623,14 @@ window.addEventListener("message", (ev: MessageEvent<CommitToWebview>) => {
     case "diffOpen":
       diffOpen = m.open;
       break;
+    case "update":
+      updateBtn.hidden = !m.info;
+      updateBtn.replaceChildren();
+      if (m.info) {
+        updateBtn.append(icon("download"), el("span", "update-text", `Update v${m.info.version}`));
+        updateBtn.title = `Version ${m.info.version} is available (you have ${m.info.current}). Click to update.`;
+      }
+      break;
     case "test":
       if (__TEST__) void runTest(m.action, m.arg);
       break;
@@ -640,6 +653,7 @@ function report(): unknown {
     selected: [...changesEl.querySelectorAll<HTMLElement>(".row.selected")].map(text),
     group: persist.group,
     diffOpen,
+    update: { visible: !updateBtn.hidden, text: updateBtn.textContent, title: updateBtn.title },
     message: msg.value,
     amend: amendChk.checked,
     info: info.textContent,
@@ -700,6 +714,9 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     }
     case "openLog":
       historyBtn.click();
+      break;
+    case "clickUpdate":
+      updateBtn.click();
       break;
     case "clickCommit":
       commitBtn.click();

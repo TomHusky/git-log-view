@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { GitLogViewApi } from "../src/extension";
@@ -20,6 +21,7 @@ interface CommitReport {
   pushDisabled: boolean;
   commitLabel: string | null;
   busy: boolean;
+  update: { visible: boolean; text: string | null; title: string };
   firstFileColor: string;
   foreground: string;
   fileIcons: string[];
@@ -65,6 +67,7 @@ interface Report {
     domFileRows: string[];
     hasCompareSelect: boolean;
     selectable: { files: string; branches: string; info: string };
+    hasRowButtons: boolean;
     infoText: string;
   };
   toolbar: {
@@ -118,7 +121,7 @@ async function screenshot(name: string): Promise<void> {
 const DEFAULT_QUERY = { branch: BRANCH_ALL, author: "", search: "", path: "", follow: false, since: "" };
 
 export async function run(): Promise<void> {
-  const fx = JSON.parse(process.env.GLV_FIXTURE!) as Fixture & { bulk: string; busy: string };
+  const fx = JSON.parse(process.env.GLV_FIXTURE!) as Fixture & { bulk: string; busy: string; update: { newer: string; same: string; vsix: string } };
   const ext = vscode.extensions.getExtension<GitLogViewApi>("local.git-log-view");
   assert.ok(ext, "扩展没加载");
   const api = await ext.activate();
@@ -191,21 +194,21 @@ export async function run(): Promise<void> {
     assert.equal(l.narrow, false);
     assert.equal(l.detailsRight, true, "详情应在列表右边");
     assert.equal(l.authorColumn, true);
-    assert.match(l.dateText, /^(今天|昨天|\d{4}\/\d{2}\/\d{2}) \d{2}:\d{2}$/, `完整日期：${l.dateText}`);
+    assert.match(l.dateText, /^(Today|Yesterday|\d{4}\/\d{2}\/\d{2}) \d{2}:\d{2}$/, `完整日期：${l.dateText}`);
     assert.equal(l.filtersToggle, false);
     assert.equal(l.authorField, true);
     assert.equal(r.branches.visible, true);
     assert.deepEqual(r.branches.rows, [
-      "所有分支",
-      "HEAD（当前分支） main",
-      "▾ 本地 3",
+      "All Branches",
+      "HEAD (Current Branch) main",
+      "▾ Local 3",
       "main ↗1",
       "feature",
       "old",
-      "▸ 远程 1",
-      "▸ 标签 1",
+      "▸ Remote 1",
+      "▸ Tags 1",
     ]);
-    assert.equal(r.branches.selected, "所有分支");
+    assert.equal(r.branches.selected, "All Branches");
     assert.equal(r.branches.current, "main ↗1");
   });
 
@@ -219,37 +222,37 @@ export async function run(): Promise<void> {
     );
     assert.equal(r.branches.selected, "feature");
     r = await act("clickBranch", "remote");
-    assert.ok(r.branches.rows.includes("▾ 远程 1") && r.branches.rows.includes("▾ origin"), r.branches.rows.join(" | "));
+    assert.ok(r.branches.rows.includes("▾ Remote 1") && r.branches.rows.includes("▾ origin"), r.branches.rows.join(" | "));
     r = await act("clickBranch", "refs/remotes/origin/main");
     assert.equal(r.commits[0].subject, "chore: remove b");
     r = await act("searchBranch", "fea");
-    assert.deepEqual(r.branches.rows, ["▾ 本地 3", "feature"]);
+    assert.deepEqual(r.branches.rows, ["▾ Local 3", "feature"]);
     r = await act("searchBranch", "");
     r = await act("clickBranch", "remote");
     r = await act("clickBranch", "*all*");
     assert.equal(r.commitCount, 7);
-    assert.equal(r.branches.selected, "所有分支");
+    assert.equal(r.branches.selected, "All Branches");
   });
 
   await step("分支树右键菜单：按分支类型给出操作；签出切换当前分支；复制分支名", async () => {
     let r = await act("branchMenu", "refs/heads/feature");
-    assert.deepEqual(r.menu.items, ["签出", "从「feature」新建分支…", "合并到当前分支（main）", "推送…", "重命名…", "删除…", "复制分支名"]);
+    assert.deepEqual(r.menu.items, ["Checkout", "New Branch from 'feature'…", "Merge into Current (main)", "Push…", "Rename…", "Delete…", "Copy Branch Name"]);
     await act("closeMenu");
     // 当前分支：没有签出 / 合并 / 删除；有上游时可以更新
     r = await act("branchMenu", "refs/heads/main");
-    assert.deepEqual(r.menu.items, ["从「main」新建分支…", "更新（从 origin/main 拉取）", "推送…", "重命名…", "复制分支名"]);
+    assert.deepEqual(r.menu.items, ["New Branch from 'main'…", "Update (pull from origin/main)", "Push…", "Rename…", "Copy Branch Name"]);
     await act("closeMenu");
     await act("clickBranch", "remote");
     r = await act("branchMenu", "refs/remotes/origin/main");
-    assert.deepEqual(r.menu.items, ["签出（本地分支 main）", "从「origin/main」新建分支…", "合并到当前分支（main）", "删除远程分支…", "复制分支名", "获取所有远程（fetch）"]);
+    assert.deepEqual(r.menu.items, ["Checkout (as local main)", "New Branch from 'origin/main'…", "Merge into Current (main)", "Delete Remote Branch…", "Copy Branch Name", "Fetch All Remotes"]);
     await act("closeMenu");
     r = await act("branchMenu", "remote");
-    assert.deepEqual(r.menu.items, ["获取所有远程（fetch）"]);
+    assert.deepEqual(r.menu.items, ["Fetch All Remotes"]);
     await act("closeMenu");
     await act("clickBranch", "remote");
     await act("clickBranch", "tags");
     r = await act("branchMenu", "refs/tags/v1");
-    assert.deepEqual(r.menu.items, ["签出（游离 HEAD）", "从「v1」新建分支…", "合并到当前分支（main）", "删除标签…", "复制标签名"]);
+    assert.deepEqual(r.menu.items, ["Checkout (detached HEAD)", "New Branch from 'v1'…", "Merge into Current (main)", "Delete Tag…", "Copy Tag Name"]);
     if (process.env.GLV_SHOT_DIR) {
       await act("closeMenu");
       await act("branchMenu", "refs/heads/feature");
@@ -270,9 +273,9 @@ export async function run(): Promise<void> {
     await act("branchMenu", "refs/heads/feature");
     await act("menuClick", "checkout");
     r = await until((x) => x.branches.current === "feature", "签出 feature");
-    assert.ok(r.branches.rows.includes("HEAD（当前分支） feature"), r.branches.rows.join(" | "));
+    assert.ok(r.branches.rows.includes("HEAD (Current Branch) feature"), r.branches.rows.join(" | "));
     r = await act("branchMenu", "refs/heads/main");
-    assert.equal(r.menu.items[0], "签出");
+    assert.equal(r.menu.items[0], "Checkout");
     await act("menuClick", "checkout");
     r = await until((x) => x.branches.current === "main ↗1", "签出回 main");
     assert.equal(r.commitCount, 7);
@@ -285,17 +288,17 @@ export async function run(): Promise<void> {
     // 分支菜单：分组标题 + 当前项打勾
     r = await act("openMenu", "branch");
     assert.equal(r.menu.open, true);
-    assert.deepEqual(r.menu.groups, ["本地分支", "远程分支", "标签"]);
-    assert.deepEqual(r.menu.items, ["所有分支", "当前分支 (main)", "feature", "main", "old", "origin/main", "v1"]);
-    assert.equal(r.menu.selected, "所有分支");
-    assert.equal(r.menu.active, "所有分支", "键盘高亮从当前项开始");
+    assert.deepEqual(r.menu.groups, ["Local Branches", "Remote Branches", "Tags"]);
+    assert.deepEqual(r.menu.items, ["All", "Current (main)", "feature", "main", "old", "origin/main", "v1"]);
+    assert.equal(r.menu.selected, "All");
+    assert.equal(r.menu.active, "All", "键盘高亮从当前项开始");
     // 搜索
     r = await act("menuSearch", "fea");
     assert.deepEqual(r.menu.items, ["feature"]);
     r = await act("menuSearch", "");
     // 键盘：↓ 一下再回车选「当前分支」
     r = await act("menuKey", { key: "ArrowDown" });
-    assert.equal(r.menu.active, "当前分支 (main)");
+    assert.equal(r.menu.active, "Current (main)");
     r = await act("menuKey", { key: "Enter" });
     assert.equal(r.menu.open, false, "选完菜单应关闭");
     assert.equal(r.toolbar.branch, BRANCH_HEAD);
@@ -316,8 +319,8 @@ export async function run(): Promise<void> {
     assert.equal(r.menu.open, false);
     // 日期菜单
     r = await act("openMenu", "since");
-    assert.deepEqual(r.menu.items, ["全部时间", "最近 24 小时", "最近 7 天", "最近 30 天", "最近一年"]);
-    assert.equal(r.menu.selected, "全部时间");
+    assert.deepEqual(r.menu.items, ["Any Time", "Last 24 Hours", "Last 7 Days", "Last 30 Days", "Last Year"]);
+    assert.equal(r.menu.selected, "Any Time");
     r = await act("menuClick", "7.days.ago");
     assert.equal(r.query.since, "7.days.ago");
     assert.equal(r.commitCount, 0, "夹具提交都在 2025 年，最近 7 天里没有");
@@ -342,7 +345,7 @@ export async function run(): Promise<void> {
     assert.equal(r.commitCount, 7);
     // 作者可以选「我」：候选第一项固定是当前 git 用户（夹具里是 Alice）
     r = await act("typeAuthor", "");
-    assert.equal(r.menu.items[0], "我（Alice）");
+    assert.equal(r.menu.items[0], "me (Alice)");
     await act("authorKey", "ArrowDown");
     r = await act("authorKey", "Enter");
     assert.equal(r.query.author, "Alice");
@@ -411,7 +414,7 @@ export async function run(): Promise<void> {
     assert.deepEqual(r.domRows[2].refs, ["v1"]);
     assert.deepEqual(r.domRows[6].refs, ["old"]);
     assert.equal(r.toolbar.repoSelectVisible, true);
-    for (const o of ["所有分支", "当前分支 (main)", "main", "feature", "old", "origin/main", "v1"]) {
+    for (const o of ["All", "Current (main)", "main", "feature", "old", "origin/main", "v1"]) {
       assert.ok(r.toolbar.branchOptions.includes(o), `分支下拉缺少 ${o}：${r.toolbar.branchOptions.join(", ")}`);
     }
     assert.ok(!r.toolbar.branchOptions.includes("origin/HEAD"));
@@ -419,7 +422,7 @@ export async function run(): Promise<void> {
     assert.equal(r.selectedHash, hashOf("feat: 二进制图片"));
     assert.ok(r.domRows[0].selected);
     assert.deepEqual(r.details?.files, ["A img.bin"]);
-    assert.match(r.status, /^7 个提交/);
+    assert.match(r.status, /^7 commits/);
   });
 
   await step("选中合并提交：显示对比父提交下拉，可切到第二个父提交", async () => {
@@ -428,7 +431,7 @@ export async function run(): Promise<void> {
     assert.equal(r.details?.hasCompareSelect, true);
     assert.deepEqual(r.details?.files, ["A dir/sub/c.txt"]);
     assert.match(r.details!.infoText, /v1/, "提交信息区应显示 v1 标签");
-    assert.match(r.details!.infoText, /父提交（合并）/);
+    assert.match(r.details!.infoText, /Parents \(merge\)/);
     r = await act("select", 3);
     assert.equal(r.details?.hash, hashOf("refactor: rename a"));
     assert.equal(r.details?.hasCompareSelect, false);
@@ -442,12 +445,14 @@ export async function run(): Promise<void> {
       `文件树：${r.details!.domFileRows.join(" | ")}`,
     );
     assert.ok(r.details!.domFileRows.some((t) => t.startsWith("▾ dir")), `应有 dir 目录行：${r.details!.domFileRows.join(" | ")}`);
+    // 文件行里不放任何按钮（以前悬停会冒出「打开」）
+    assert.equal(r.details!.hasRowButtons, false);
     // 双击文件不应选中文字；提交信息区仍可以选中复制
     assert.equal(r.details!.selectable.files, "none");
     assert.equal(r.details!.selectable.branches, "none");
     assert.notEqual(r.details!.selectable.info, "none");
     // 和 IDEA 一样最上面是仓库根节点（仓库名 + 文件数），文件行尾没有 A / M / D 状态字母
-    assert.equal(r.details!.domFileRows[0], "▾ alpha 2 个文件");
+    assert.equal(r.details!.domFileRows[0], "▾ alpha 2 files");
     assert.ok(!r.details!.domFileRows.some((t) => / [AMDR]$/.test(t)), `不应再有状态字母：${r.details!.domFileRows.join(" | ")}`);
     await act("openFile", "renamed.txt");
     const { tab, input } = await activeDiff("renamed.txt");
@@ -499,7 +504,7 @@ export async function run(): Promise<void> {
     await act("click", { i: 1, mode: "single" });
     let r = await act("click", { i: 3, mode: "range" });
     assert.deepEqual(r.picked, [1, 2, 3]);
-    assert.match(r.status, /已选中 3 个/);
+    assert.match(r.status, /3 selected/);
     assert.equal(r.domRows.filter((d) => d.selected).length, 3, "三行都应高亮");
     const m1 = (await until((x) => x.multi?.commitCount === 3, "合并所选提交的改动")).multi!;
     assert.deepEqual(m1.files, [
@@ -507,7 +512,7 @@ export async function run(): Promise<void> {
       `A dir/sub/c.txt -..${short("Merge branch 'feature'")}`,
       `R a.txt -> renamed.txt ${init}..${short("refactor: rename a")}`,
     ]);
-    assert.match(m1.header, /3 个提交，共 3 个文件/);
+    assert.match(m1.header, /3 commits, 3 files/);
     assert.equal(m1.listRows, 3, "右下角列出三个提交");
     // 再 Cmd 点选 0 号，再 Cmd 点掉 2 号（合并提交）
     r = await act("click", { i: 0, mode: "toggle" });
@@ -557,7 +562,7 @@ export async function run(): Promise<void> {
     assert.equal(l.detailsBelow, true, "详情应在列表下面");
     assert.equal(l.compact, true);
     assert.equal(l.authorColumn, false);
-    assert.match(l.dateText, /^(\d{2}:\d{2}|昨天|\d{2}\/\d{2}|\d{4}\/\d{2}\/\d{2})$/, `短日期：${l.dateText}`);
+    assert.match(l.dateText, /^(\d{2}:\d{2}|Yesterday|\d{2}\/\d{2}|\d{4}\/\d{2}\/\d{2})$/, `短日期：${l.dateText}`);
     assert.equal(r.branches.visible, false, "窄的时候不显示分支树");
     assert.equal(l.filtersToggle, true);
     assert.equal(l.authorField, false, "没设值的作者过滤应收起");
@@ -588,7 +593,7 @@ export async function run(): Promise<void> {
       ["feat: tweak c", "feat: add c"],
     );
     assert.equal(r.graph, false);
-    assert.match(r.status, /不显示分支图/);
+    assert.match(r.status, /graph hidden/);
     assert.equal(r.toolbar.clearVisible, true);
     assert.equal(r.toolbar.author, "Bob");
   });
@@ -644,9 +649,9 @@ export async function run(): Promise<void> {
     fs.writeFileSync(path.join(fx.root, "e2e 新文件.txt"), "new\n");
     let r = await cvUntil((x) => x.rows.length >= 6, "改动列表出现");
     // 多个仓库时有仓库行（没有改动的仓库不显示）；已跟踪的默认勾选，未跟踪的不勾
-    assert.deepEqual(r.rows, ["[-] alpha main", "[x] 更改 2 个文件", "[x] c.txt dir/sub", "[x] renamed.txt", "[ ] 未跟踪的文件 1 个文件", "[ ] e2e 新文件.txt"]);
+    assert.deepEqual(r.rows, ["[-] alpha main", "[x] Changes 2 files", "[x] c.txt dir/sub", "[x] renamed.txt", "[ ] Unversioned Files 1 file", "[ ] e2e 新文件.txt"]);
     assert.deepEqual(api.changes.counts(), { checked: 2, total: 3 });
-    assert.equal(r.info, "已勾选 2 / 3 个文件");
+    assert.equal(r.info, "2 of 3 files checked");
     assert.notEqual(r.firstFileColor, r.foreground, "修改过的文件名应是蓝色，不是普通文字色");
     assert.equal(r.commitDisabled, true, "还没写提交信息，提交按钮应不可点");
     // 点选
@@ -673,9 +678,9 @@ export async function run(): Promise<void> {
     assert.equal(vscode.window.tabGroups.all.flatMap((g) => g.tabs).length, 0);
     // 取消勾选 c.txt → 分组变成部分选中；勾上未跟踪的整个分组
     r = await cv("toggle", "dir/sub/c.txt");
-    assert.ok(r.rows.includes("[ ] c.txt dir/sub") && r.rows.includes("[-] 更改 2 个文件"), r.rows.join(" | "));
-    r = await cv("toggle", "未跟踪的文件");
-    assert.ok(r.rows.includes("[x] 未跟踪的文件 1 个文件") && r.rows.includes("[x] e2e 新文件.txt"), r.rows.join(" | "));
+    assert.ok(r.rows.includes("[ ] c.txt dir/sub") && r.rows.includes("[-] Changes 2 files"), r.rows.join(" | "));
+    r = await cv("toggle", "Unversioned Files");
+    assert.ok(r.rows.includes("[x] Unversioned Files 1 file") && r.rows.includes("[x] e2e 新文件.txt"), r.rows.join(" | "));
     const t0 = Date.now();
     while (api.changes.counts().checked !== 2) {
       if (Date.now() - t0 > 10000) throw new Error(`宿主没收到勾选变化：${JSON.stringify(api.changes.counts())}`);
@@ -683,12 +688,12 @@ export async function run(): Promise<void> {
     }
     // 按目录分组
     r = await cv("group", "tree");
-    assert.deepEqual(r.rows.slice(2, 5), ["[ ] dir/sub 1 个文件", "[ ] c.txt", "[x] renamed.txt"], r.rows.join(" | "));
+    assert.deepEqual(r.rows.slice(2, 5), ["[ ] dir/sub 1 file", "[ ] c.txt", "[x] renamed.txt"], r.rows.join(" | "));
     r = await cv("group", "flat");
     // 折叠 / 展开分组
-    r = await cv("collapse", "更改");
+    r = await cv("collapse", "Changes");
     assert.ok(!r.rows.some((x) => x.includes("renamed.txt")), "折叠后不应显示分组里的文件");
-    r = await cv("collapse", "更改");
+    r = await cv("collapse", "Changes");
     assert.ok(r.rows.some((x) => x.includes("renamed.txt")));
     // 信息框上方的按钮：直接打开底部的 Git Log 面板
     await vscode.commands.executeCommand("workbench.action.closePanel");
@@ -715,12 +720,12 @@ export async function run(): Promise<void> {
     lr = await act("select", 0);
     assert.deepEqual(lr.details?.files, ["A e2e 新文件.txt", "M renamed.txt"]);
     r = await cvUntil((x) => x.rows.length === 3 && x.message === "", "提交后列表只剩没勾选的 c.txt、信息框清空");
-    assert.deepEqual(r.rows, ["[ ] alpha main", "[ ] 更改 1 个文件", "[ ] c.txt dir/sub"], "没勾选的 c.txt 应该还在，且仍然不勾");
+    assert.deepEqual(r.rows, ["[ ] alpha main", "[ ] Changes 1 file", "[ ] c.txt dir/sub"], "没勾选的 c.txt 应该还在，且仍然不勾");
     assert.equal(r.commitDisabled, true);
     // 修订：不勾任何文件，勾上「修订」自动填入上次信息，只改信息
     r = await cv("amend", true);
     r = await cvUntil((x) => x.message === "feat: e2e 提交", "修订时填入上次提交信息");
-    assert.equal(r.commitLabel, "修订提交");
+    assert.equal(r.commitLabel, "Amend Commit");
     assert.equal(r.commitDisabled, false);
     await cv("setMessage", "feat: e2e 提交（改）");
     await cv("clickCommit");
@@ -729,9 +734,54 @@ export async function run(): Promise<void> {
     lr = await act("select", 0);
     assert.deepEqual(lr.details?.files, ["A e2e 新文件.txt", "M renamed.txt"], "修订只改信息，文件不变");
     r = await cvUntil((x) => !x.amend && x.message === "", "修订完成后复位");
-    assert.equal(r.commitLabel, "提交");
+    assert.equal(r.commitLabel, "Commit");
     // 没勾文件、也不是修订：不提交
     assert.equal(await api.commitView.commit("x", false, false), false);
+  });
+
+  await step("检测新版本：有新版本时工具栏出现更新按钮，已是最新时消失；安装包能从发布仓库取下来", async () => {
+    const cv = (action: string, arg?: unknown): Promise<CommitReport> => api.commitView.testCommand(action, arg, 20000) as Promise<CommitReport>;
+    const cvUntil = async (pred: (r: CommitReport) => boolean, what: string): Promise<CommitReport> => {
+      const t0 = Date.now();
+      let r = await cv("report");
+      while (!pred(r)) {
+        if (Date.now() - t0 > 20000) throw new Error(`等待超时：${what}\n最后状态：${JSON.stringify(r.update)}`);
+        await sleep(200);
+        r = await cv("report");
+      }
+      return r;
+    };
+    const cfg = vscode.workspace.getConfiguration("gitLogView.update");
+    assert.equal(cfg.get("enabled"), false, "测试环境默认关闭自动检查，不连真正的 GitHub");
+    assert.equal((await cv("report")).update.visible, false);
+    await cfg.update("repository", fx.update.newer, vscode.ConfigurationTarget.Global);
+    await cfg.update("enabled", true, vscode.ConfigurationTarget.Global);
+    await api.updater.check(true); // 和启动后 4 秒的自动检查走同一条路径：静默
+    let r = await cvUntil((x) => x.update.visible, "出现更新按钮");
+    assert.equal(r.update.text, "Update v99.0.0");
+    assert.match(r.update.title, /99\.0\.0 is available \(you have /);
+    assert.equal(api.updater.available?.version, "99.0.0");
+    if (process.env.GLV_SHOT_DIR) {
+      await vscode.commands.executeCommand("gitLogView.commit.focus");
+      await sleep(800);
+      await screenshot("update-button");
+    }
+    // 安装包能完整取下来
+    const dest = path.join(os.tmpdir(), `glv-e2e-${Date.now()}.vsix`);
+    await api.updater.downloadLatest(dest);
+    assert.equal(fs.readFileSync(dest).toString("base64"), fx.update.vsix);
+    fs.rmSync(dest);
+    // 远程版本和当前一样：按钮消失
+    await cfg.update("repository", fx.update.same, vscode.ConfigurationTarget.Global);
+    await api.updater.check(true);
+    r = await cvUntil((x) => !x.update.visible, "更新按钮消失");
+    assert.equal(api.updater.available, null);
+    // 检查失败（仓库不存在）静默：按钮状态不变，不抛错
+    await cfg.update("repository", `file://${os.tmpdir()}/no-such-update-repo.git`, vscode.ConfigurationTarget.Global);
+    await api.updater.check(true);
+    assert.equal((await cv("report")).update.visible, false);
+    await cfg.update("repository", undefined, vscode.ConfigurationTarget.Global);
+    await cfg.update("enabled", false, vscode.ConfigurationTarget.Global);
   });
 
   await step("切换仓库 + 分页加载 + 虚拟滚动（1000 个提交）", async () => {
@@ -749,7 +799,7 @@ export async function run(): Promise<void> {
     assert.equal(r.hasMore, false);
     assert.equal(r.commits[999].subject, "bulk commit 1");
     assert.equal(new Set(r.commits.map((c) => c.hash)).size, 1000, "分页之间不应有重复或遗漏");
-    assert.match(r.status, /^1000 个提交/);
+    assert.match(r.status, /^1000 commits/);
   });
 
   if (process.env.GLV_SHOT_DIR) {

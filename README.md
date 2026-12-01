@@ -16,6 +16,8 @@ IDEA 风格的 Git，分两块：
 └────────┴─────────────────────────────────────────────┴──────────────────────────────┘
 ```
 
+> **界面文字是英文**，用词照 IDEA 英文版：Changes / Unversioned Files / Amend / Commit and Push… / Checkout / New Branch from… / Merge into Current / Fetch All Remotes 等。下面的说明为了好读写的是中文，括号里对应的英文就是界面上的字。
+
 ## 功能
 
 ### 左侧「提交」视图
@@ -62,6 +64,16 @@ IDEA 风格的 Git，分两块：
 - 键盘：列表里 ↑ ↓ PageUp PageDown Home End（加 Shift 连选）；文件树里 ↑ ↓ 回车。
 - **两种排布**：把 Git Log 拖到侧栏里时上下排布，作者 / 日期 / 路径过滤收进「筛选」按钮（已设值的过滤项始终显示），列表去掉作者列、日期用短格式；视图变宽后自动换成左右排布。
 - 颜色全部取 VS Code 主题变量，深色 / 浅色主题自动适配；分隔条可拖动，尺寸会记住。
+
+## 自动检测新版本
+
+逻辑参考 claude-chat 的更新检查：
+
+- **自动检查**：VS Code 启动后 4 秒查一次，之后每 3 小时一次，静默——只有发现新版本时才在左侧「提交」视图工具栏最右边出现 `Update vX.Y.Z` 按钮，不弹窗；查不到（没网、没权限）只写到「输出」面板的 Git Log 频道。
+- **更新**：点按钮（或命令面板 `Git Log: Check for Updates`）会重新检查一次，有新版本弹一个确认框「Download and Install」，下载到临时目录，用 VS Code 自带命令安装，最后提示 Reload Window。装好但还没重新加载窗口之前不会再重复提示或重复下载。
+- **版本从哪来**：发布仓库（默认 `TomHusky/git-log-view` 的 `main`）上的 `package.json` 版本和 `release/git-log-view.vsix`。先走 GitHub contents API（和 claude-chat 一样，仓库公开时直接可用）；私有仓库匿名访问返回 404，就退回本机 `git`（浅取一个提交，用你已经配好的 SSH 密钥 / 凭据，插件自己不接触任何令牌）。
+- **发版要点**：每次改完 `npm run package`，把新的 `release/git-log-view.vsix` 和 `package.json` 里的版本号一起提交推送，别人才能检测到。
+- **设置**（机器级，工作区不能覆盖）：`gitLogView.update.enabled`（默认开）、`gitLogView.update.repository`、`gitLogView.update.branch`。
 
 ## 使用
 

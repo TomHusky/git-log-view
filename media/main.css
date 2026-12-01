@@ -851,17 +851,6 @@ body.vscode-light .fi svg {
   margin-left: 4px;
 }
 
-/* 行尾：悬停出现的「打开」+ 状态字母（VS Code 源代码管理里的样子） */
-.trail {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  padding-left: 8px;
-}
-
-
 /* 和 IDEA 一样：修改蓝色、新增绿色、删除灰色（加删除线）、重命名蓝色 */
 .s-M .fname,
 .s-R .fname,
@@ -872,17 +861,6 @@ body.vscode-light .fi svg {
 
 .files:focus .file-row.selected .fname {
   color: inherit;
-}
-
-.open-file {
-  height: 18px;
-  padding: 0 6px;
-  font-size: 0.85em;
-  visibility: hidden;
-}
-
-.file-row:hover .open-file {
-  visibility: visible;
 }
 
 .placeholder {

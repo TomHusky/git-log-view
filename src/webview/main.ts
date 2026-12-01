@@ -60,8 +60,8 @@ function fmtDate(sec: number): string {
   const now = new Date();
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (d.getTime() >= today) return `今天 ${hm}`;
-  if (d.getTime() >= today - 86400000) return `昨天 ${hm}`;
+  if (d.getTime() >= today) return `Today ${hm}`;
+  if (d.getTime() >= today - 86400000) return `Yesterday ${hm}`;
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${hm}`;
 }
 
@@ -71,7 +71,7 @@ function fmtShortDate(sec: number): string {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   if (d.getTime() >= today) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (d.getTime() >= today - 86400000) return "昨天";
+  if (d.getTime() >= today - 86400000) return "Yesterday";
   if (d.getFullYear() === now.getFullYear()) return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 }
@@ -173,40 +173,40 @@ const app = document.getElementById("app")!;
 const toolbar = el("div", "toolbar");
 const searchInput = el("input", "search");
 searchInput.type = "text";
-searchInput.placeholder = "文本或哈希";
-searchInput.title = "按提交信息过滤（不区分大小写）；输入哈希前缀可直接定位提交";
+searchInput.placeholder = "Text or hash";
+searchInput.title = "Filter by commit message (case-insensitive); a hash prefix jumps to that commit";
 
-const branchDd = new Dropdown({ name: "branch", title: "分支", searchable: true });
+const branchDd = new Dropdown({ name: "branch", title: "Branch", searchable: true });
 const authorInput = el("input", "author");
 authorInput.type = "text";
-authorInput.placeholder = "作者";
+authorInput.placeholder = "User";
 authorInput.autocomplete = "off";
-const sinceDd = new Dropdown({ name: "since", title: "日期" });
+const sinceDd = new Dropdown({ name: "since", title: "Date" });
 sinceDd.setItems([
-  { value: "", label: "全部时间" },
-  { value: "1.day.ago", label: "最近 24 小时" },
-  { value: "7.days.ago", label: "最近 7 天" },
-  { value: "30.days.ago", label: "最近 30 天" },
-  { value: "1.year.ago", label: "最近一年" },
+  { value: "", label: "Any Time", buttonLabel: "Date" },
+  { value: "1.day.ago", label: "Last 24 Hours" },
+  { value: "7.days.ago", label: "Last 7 Days" },
+  { value: "30.days.ago", label: "Last 30 Days" },
+  { value: "1.year.ago", label: "Last Year" },
 ]);
 const pathInput = el("input", "path");
 pathInput.type = "text";
-pathInput.placeholder = "路径";
-pathInput.title = "只看改动了这个文件或目录的提交（相对仓库根目录）";
+pathInput.placeholder = "Paths";
+pathInput.title = "Only commits that touch this file or directory (relative to the repository root)";
 const followWrap = el("label", "follow");
 const followChk = el("input");
 followChk.type = "checkbox";
-followWrap.append(followChk, document.createTextNode("跟踪重命名"));
-followWrap.title = "单个文件的历史里包含改名之前的提交（git log --follow）";
-const clearBtn = el("button", "clear", "清除过滤");
-const repoDd = new Dropdown({ name: "repo", title: "切换仓库", icon: icon("repo") });
+followWrap.append(followChk, document.createTextNode("Follow renames"));
+followWrap.title = "Include commits from before the file was renamed (git log --follow)";
+const clearBtn = el("button", "clear", "Clear Filters");
+const repoDd = new Dropdown({ name: "repo", title: "Repository", icon: icon("repo") });
 // 只在上下排布（窄）时出现：展开 / 收起作者、日期、路径过滤
 const filtersBtn = el("button", "filters-toggle");
-filtersBtn.title = "更多过滤条件：作者、日期、路径";
+filtersBtn.title = "More filters: user, date, paths";
 // 只在左右排布时出现：显示 / 隐藏左边的分支树
 const branchesBtn = el("button", "icon-btn branches-toggle");
 branchesBtn.appendChild(icon("sidebar"));
-branchesBtn.title = "显示 / 隐藏左边的分支树";
+branchesBtn.title = "Show / hide the branches pane";
 const searchBox = el("span", "search-box");
 searchBox.append(icon("search"), searchInput);
 
@@ -214,7 +214,7 @@ searchBox.append(icon("search"), searchInput);
 function clearOne(name: string, onClear: () => void): HTMLButtonElement {
   const b = el("button", "clear-one");
   b.type = "button";
-  b.title = "清除这一项";
+  b.title = "Clear";
   b.dataset.for = name;
   b.appendChild(icon("close"));
   b.addEventListener("click", (e) => {
@@ -234,9 +234,9 @@ function labeled(label: string, control: HTMLElement, cls: string, clear?: HTMLB
 }
 
 // 窄布局下 secondary 的过滤项默认收起，已经设了值的（active）始终显示
-const authorField = labeled("作者", authorInput, "f-author secondary", clearOne("author", () => applyQuery({ ...query, author: "" })));
-const sinceField = labeled("日期", sinceDd.el, "f-since secondary", clearOne("since", () => applyQuery({ ...query, since: "" })));
-const pathField = labeled("路径", pathInput, "f-path secondary", clearOne("path", () => applyQuery({ ...query, path: "", follow: false })));
+const authorField = labeled("User", authorInput, "f-author secondary", clearOne("author", () => applyQuery({ ...query, author: "" })));
+const sinceField = labeled("Date", sinceDd.el, "f-since secondary", clearOne("since", () => applyQuery({ ...query, since: "" })));
+const pathField = labeled("Paths", pathInput, "f-path secondary", clearOne("path", () => applyQuery({ ...query, path: "", follow: false })));
 searchBox.appendChild(clearOne("search", () => applyQuery({ ...query, search: "" })));
 
 const branchField = (): HTMLElement => branchDd.el.parentElement!;
@@ -245,7 +245,7 @@ toolbar.append(
   repoDd.el,
   branchesBtn,
   searchBox,
-  labeled("分支", branchDd.el, "f-branch", clearOne("branch", () => applyQuery({ ...query, branch: BRANCH_ALL }))),
+  labeled("Branch:", branchDd.el, "f-branch", clearOne("branch", () => applyQuery({ ...query, branch: BRANCH_ALL }))),
   filtersBtn,
   authorField,
   sinceField,
@@ -278,7 +278,7 @@ detailsPane.append(filesHeader, filesEl, hSplit, infoEl);
 const branchesPane = el("div", "branches-pane");
 const branchSearch = el("input", "branch-search");
 branchSearch.type = "text";
-branchSearch.placeholder = "分支或标签";
+branchSearch.placeholder = "Branch or tag";
 const branchTree = el("div", "branch-tree");
 branchTree.tabIndex = 0;
 const branchSearchBox = el("span", "search-box branch-search-box");
@@ -326,7 +326,7 @@ function updateListMode(): void {
 function applyFiltersOpen(): void {
   app.classList.toggle("filters-open", persist.filtersOpen);
   filtersBtn.classList.toggle("on", persist.filtersOpen);
-  filtersBtn.textContent = persist.filtersOpen ? "筛选 ▴" : "筛选 ▾";
+  filtersBtn.textContent = persist.filtersOpen ? "Filters ▴" : "Filters ▾";
 }
 
 new ResizeObserver(updateMode).observe(app);
@@ -367,8 +367,8 @@ let branchNodes: BNode[] = [];
 function buildBranchTree(): BNode[] {
   const refs = repo?.refs ?? [];
   const out: BNode[] = [
-    { key: "all", label: "所有分支", kind: "all", value: BRANCH_ALL },
-    { key: "head", label: "HEAD（当前分支）", kind: "head", value: BRANCH_HEAD },
+    { key: "all", label: "All Branches", kind: "all", value: BRANCH_ALL },
+    { key: "head", label: "HEAD (Current Branch)", kind: "head", value: BRANCH_HEAD },
   ];
   const insert = (group: BNode, ref: Ref): void => {
     const parts = ref.name.split("/");
@@ -386,9 +386,9 @@ function buildBranchTree(): BNode[] {
     node.children!.push({ key: `ref:${ref.full}`, label: parts[parts.length - 1], kind: "ref", value: ref.full, ref });
   };
   const groups: [Ref["type"], string, string][] = [
-    ["head", "local", "本地"],
-    ["remote", "remote", "远程"],
-    ["tag", "tags", "标签"],
+    ["head", "local", "Local"],
+    ["remote", "remote", "Remote"],
+    ["tag", "tags", "Tags"],
   ];
   for (const [type, key, label] of groups) {
     const group: BNode = { key, label, kind: "group", children: [] };
@@ -451,30 +451,30 @@ function renderBranches(): void {
       if (n.children) row.setAttribute("aria-expanded", String(open));
       if (n.ref) row.classList.add(`t-${n.ref.type}`);
       row.append(twisty(n.children ? open : null), branchIcon(n), el("span", "b-name", n.label));
-      if (n.kind === "head") row.appendChild(el("span", "b-dim", repo?.headBranch ?? "游离"));
+      if (n.kind === "head") row.appendChild(el("span", "b-dim", repo?.headBranch ?? "detached"));
       if (n.kind === "group") row.appendChild(el("span", "b-dim", String(countRefs(n))));
       const t = n.ref?.track;
       let tip = n.ref ? n.ref.name : n.label;
       if (t) {
-        tip += `\n上游：${t.upstream}`;
+        tip += `\nUpstream: ${t.upstream}`;
         if (t.gone) {
-          row.appendChild(el("span", "b-gone", "上游已删除"));
-          tip += "（已删除）";
+          row.appendChild(el("span", "b-gone", "upstream gone"));
+          tip += " (gone)";
         }
         if (t.behind) {
           const b = el("span", "b-in", `↙${t.behind}`);
           row.appendChild(b);
-          tip += `\n落后 ${t.behind} 个提交（可以拉取）`;
+          tip += `\n${t.behind} incoming commit${t.behind === 1 ? "" : "s"}`;
         }
         if (t.ahead) {
           row.appendChild(el("span", "b-out", `↗${t.ahead}`));
-          tip += `\n领先 ${t.ahead} 个提交（还没推送）`;
+          tip += `\n${t.ahead} outgoing commit${t.ahead === 1 ? "" : "s"}`;
         }
       }
-      if (n.ref?.isDefault) tip += "\n远程默认分支";
+      if (n.ref?.isDefault) tip += "\nDefault branch of the remote";
       if (n.ref?.type === "head" && n.ref.name === repo?.headBranch) {
         row.classList.add("current");
-        tip += "\n当前分支";
+        tip += "\nCurrent branch";
       }
       row.title = tip;
       if (n.value !== undefined && n.value === query.branch) row.classList.add("selected");
@@ -483,7 +483,7 @@ function renderBranches(): void {
     }
   };
   walk(branchNodes, 0);
-  if (!branchTree.childElementCount) branchTree.appendChild(el("div", "placeholder", filter ? "没有匹配的分支" : "没有分支"));
+  if (!branchTree.childElementCount) branchTree.appendChild(el("div", "placeholder", filter ? "No matching branches" : "No branches"));
   branchTree.scrollTop = keepScroll;
 }
 
@@ -513,38 +513,38 @@ function menuAt(x: number, y: number, items: MenuItem[], onPick: (v: string) => 
 /** 分支树右键菜单的内容（和 IDEA 的分支菜单一样，按分支类型、是不是当前分支给出不同的操作） */
 function branchMenuItems(row: HTMLElement): MenuItem[] {
   const key = row.dataset.key ?? "";
-  const fetch: MenuItem = { value: "fetch", label: "获取所有远程（fetch）" };
+  const fetch: MenuItem = { value: "fetch", label: "Fetch All Remotes" };
   if (row.dataset.value === undefined) return key === "remote" || key.startsWith("remote/") ? [fetch] : [];
   const ref = repo?.refs.find((r) => r.full === row.dataset.value);
   if (!ref) return [];
   const cur = repo?.headBranch ?? null;
   const items: MenuItem[] = [];
   const merge = (): void => {
-    if (cur && !(ref.type === "head" && ref.name === cur)) items.push({ value: "merge", label: `合并到当前分支（${cur}）`, separator: true });
+    if (cur && !(ref.type === "head" && ref.name === cur)) items.push({ value: "merge", label: `Merge into Current (${cur})`, separator: true });
   };
   if (ref.type === "head") {
     const isCur = ref.name === cur;
-    if (!isCur) items.push({ value: "checkout", label: "签出" });
-    items.push({ value: "newBranch", label: `从「${ref.name}」新建分支…` });
+    if (!isCur) items.push({ value: "checkout", label: "Checkout" });
+    items.push({ value: "newBranch", label: `New Branch from '${ref.name}'…` });
     merge();
-    if (ref.track && !ref.track.gone) items.push({ value: "update", label: `更新（从 ${ref.track.upstream} 拉取）`, separator: true });
-    items.push({ value: "push", label: "推送…", separator: !(ref.track && !ref.track.gone) });
-    items.push({ value: "rename", label: "重命名…", separator: true });
-    if (!isCur) items.push({ value: "delete", label: "删除…" });
-    items.push({ value: "copy", label: "复制分支名", separator: true });
+    if (ref.track && !ref.track.gone) items.push({ value: "update", label: `Update (pull from ${ref.track.upstream})`, separator: true });
+    items.push({ value: "push", label: "Push…", separator: !(ref.track && !ref.track.gone) });
+    items.push({ value: "rename", label: "Rename…", separator: true });
+    if (!isCur) items.push({ value: "delete", label: "Delete…" });
+    items.push({ value: "copy", label: "Copy Branch Name", separator: true });
   } else if (ref.type === "remote") {
-    items.push({ value: "checkout", label: `签出（本地分支 ${ref.name.slice(ref.name.indexOf("/") + 1)}）` });
-    items.push({ value: "newBranch", label: `从「${ref.name}」新建分支…` });
+    items.push({ value: "checkout", label: `Checkout (as local ${ref.name.slice(ref.name.indexOf("/") + 1)})` });
+    items.push({ value: "newBranch", label: `New Branch from '${ref.name}'…` });
     merge();
-    items.push({ value: "delete", label: "删除远程分支…", separator: true });
-    items.push({ value: "copy", label: "复制分支名", separator: true });
+    items.push({ value: "delete", label: "Delete Remote Branch…", separator: true });
+    items.push({ value: "copy", label: "Copy Branch Name", separator: true });
     items.push(fetch);
   } else {
-    items.push({ value: "checkout", label: "签出（游离 HEAD）" });
-    items.push({ value: "newBranch", label: `从「${ref.name}」新建分支…` });
+    items.push({ value: "checkout", label: "Checkout (detached HEAD)" });
+    items.push({ value: "newBranch", label: `New Branch from '${ref.name}'…` });
     merge();
-    items.push({ value: "delete", label: "删除标签…", separator: true });
-    items.push({ value: "copy", label: "复制标签名", separator: true });
+    items.push({ value: "delete", label: "Delete Tag…", separator: true });
+    items.push({ value: "copy", label: "Copy Tag Name", separator: true });
   }
   return items;
 }
@@ -599,13 +599,13 @@ function fillRepoAndBranches(): void {
   if (repo) repoDd.value = repo.root;
 
   const items: MenuItem[] = [
-    { value: BRANCH_ALL, label: "所有分支" },
-    { value: BRANCH_HEAD, label: repo?.headBranch ? `当前分支 (${repo.headBranch})` : "HEAD（游离）" },
+    { value: BRANCH_ALL, label: "All" },
+    { value: BRANCH_HEAD, label: repo?.headBranch ? `Current (${repo.headBranch})` : "HEAD (detached)" },
   ];
   const groups: [Ref["type"], string][] = [
-    ["head", "本地分支"],
-    ["remote", "远程分支"],
-    ["tag", "标签"],
+    ["head", "Local Branches"],
+    ["remote", "Remote Branches"],
+    ["tag", "Tags"],
   ];
   for (const [type, group] of groups) {
     for (const r of (repo?.refs ?? []).filter((x) => x.type === type)) {
@@ -656,7 +656,7 @@ function authorItems(): MenuItem[] {
   const items: MenuItem[] = [];
   // 「我」固定放第一项（IDEA 的 User 过滤也有 me）
   if (me && (!q || "me".startsWith(q) || "我".startsWith(q) || me.toLowerCase().includes(q))) {
-    items.push({ value: me, label: `我（${me}）` });
+    items.push({ value: me, label: `me (${me})` });
   }
   for (const n of authors) {
     if (items.length >= 13) break;
@@ -680,7 +680,7 @@ function showAuthorMenu(): void {
     items,
     capture: false,
     minWidth: 180,
-    emptyText: "没有匹配的作者",
+    emptyText: "No matching users",
     onPick: (v) => {
       authorInput.value = v;
       applyQuery({ ...query, author: v });
@@ -794,7 +794,7 @@ function onLogPage(m: Extract<ToWebview, { type: "logPage" }>): void {
   if (m.reqId !== expectLogReq) return;
   loading = false;
   if (m.error || !m.page) {
-    loadError = m.error ?? "未知错误";
+    loadError = m.error ?? "unknown error";
     updateStatus();
     return;
   }
@@ -830,17 +830,17 @@ function maybeLoadMore(): void {
 
 function updateStatus(): void {
   let text: string;
-  if (repoMissing) text = "当前工作区没有 git 仓库";
-  else if (!repo) text = "正在查找仓库…";
-  else if (loadError) text = `git 出错：${loadError}`;
-  else if (loading && commits.length === 0) text = "加载中…";
-  else if (commits.length === 0) text = repo.headHash || repo.refs.length ? "没有符合条件的提交" : "仓库里还没有提交";
+  if (repoMissing) text = "No git repository in this workspace";
+  else if (!repo) text = "Looking for repositories…";
+  else if (loadError) text = `git error: ${loadError}`;
+  else if (loading && commits.length === 0) text = "Loading…";
+  else if (commits.length === 0) text = repo.headHash || repo.refs.length ? "No commits match the filters" : "No commits yet";
   else {
-    text = `${commits.length} 个提交`;
-    if (picked.size > 1) text += `，已选中 ${picked.size} 个`;
-    if (loading) text += "，加载中…";
-    else if (hasMore) text += "，向下滚动加载更多";
-    if (!graphOn) text += " · 按作者 / 文本 / 日期过滤或跟踪重命名时不显示分支图";
+    text = `${commits.length} commit${commits.length === 1 ? "" : "s"}`;
+    if (picked.size > 1) text += `, ${picked.size} selected`;
+    if (loading) text += ", loading…";
+    else if (hasMore) text += ", scroll for more";
+    if (!graphOn) text += " · graph hidden while filtering by user / text / date or following renames";
   }
   statusEl.textContent = text;
   statusEl.title = text; // 窄的时候会被省略号截掉
@@ -948,7 +948,7 @@ interface Label {
 /** 同一个提交上的本地分支和同名远程分支合成一个标签，和 IDEA 一样显示成「origin & main」。 */
 function refLabels(refs: Ref[], hash: string): Label[] {
   const out: Label[] = [];
-  if (repo && !repo.headBranch && repo.headHash === hash) out.push({ text: "HEAD", kind: "detached", title: "HEAD（游离）" });
+  if (repo && !repo.headBranch && repo.headHash === hash) out.push({ text: "HEAD", kind: "detached", title: "HEAD (detached)" });
   const remotes = refs.filter((r) => r.type === "remote");
   const used = new Set<string>();
   for (const h of refs.filter((r) => r.type === "head")) {
@@ -959,11 +959,11 @@ function refLabels(refs: Ref[], hash: string): Label[] {
     out.push({
       text: prefixes.length ? `${prefixes.join(" & ")} & ${h.name}` : h.name,
       kind: current ? "current" : "head",
-      title: [h.name + (current ? "（当前分支）" : ""), ...tracked.map((r) => r.name)].join("\n"),
+      title: [h.name + (current ? " (current branch)" : ""), ...tracked.map((r) => r.name)].join("\n"),
     });
   }
   for (const r of remotes) if (!used.has(r.name)) out.push({ text: r.name, kind: "remote", title: r.name });
-  for (const t of refs.filter((r) => r.type === "tag")) out.push({ text: t.name, kind: "tag", title: `标签 ${t.name}` });
+  for (const t of refs.filter((r) => r.type === "tag")) out.push({ text: t.name, kind: "tag", title: `Tag ${t.name}` });
   const order = { detached: 0, current: 1, head: 2, remote: 3, tag: 4 };
   return out.sort((a, b) => order[a.kind] - order[b.kind]);
 }
@@ -1101,7 +1101,7 @@ function requestDetails(): void {
         detailsLoading = false;
         multi = null;
         details = null;
-        detailsError = `一次最多合并查看 ${MULTI_MAX} 个提交的改动（现在选了 ${list.length} 个）`;
+        detailsError = `Changes can be combined for at most ${MULTI_MAX} commits (${list.length} selected)`;
         renderDetails();
         return;
       }
@@ -1154,7 +1154,7 @@ function renderDetails(): void {
   filesEl.textContent = "";
   infoEl.textContent = "";
   if (multi) {
-    filesHeader.appendChild(el("span", "files-count", `${multi.commits.length} 个提交，共 ${multi.files.length} 个文件`));
+    filesHeader.appendChild(el("span", "files-count", `${multi.commits.length} commits, ${multi.files.length} file${multi.files.length === 1 ? "" : "s"}`));
     renderFileTree(multi.files);
     renderMultiInfo(multi.commits);
     return;
@@ -1164,18 +1164,18 @@ function renderDetails(): void {
     const text = detailsError
       ? picked.size > 1
         ? detailsError
-        : `读取提交失败：${detailsError}`
+        : `Failed to read commit: ${detailsError}`
       : picked.size > 1
-        ? "正在合并所选提交的改动…"
-        : "选中一个提交查看变更";
+        ? "Combining changes of the selected commits…"
+        : "Select a commit to view changes";
     filesEl.appendChild(el("div", "placeholder", text));
     return;
   }
 
-  filesHeader.appendChild(el("span", "files-count", `${d.files.length} 个文件`));
+  filesHeader.appendChild(el("span", "files-count", `${d.files.length} file${d.files.length === 1 ? "" : "s"}`));
   if (d.parents.length > 1) {
-    const dd = new Dropdown({ name: "compare", title: "和哪个父提交比较" });
-    dd.setItems(d.parents.map((p, i) => ({ value: String(i), label: `对比父提交 ${i + 1}（${p.slice(0, 8)}）`, title: p })));
+    const dd = new Dropdown({ name: "compare", title: "Compare with parent" });
+    dd.setItems(d.parents.map((p, i) => ({ value: String(i), label: `Compare with parent ${i + 1} (${p.slice(0, 8)})`, title: p })));
     dd.value = String(Math.max(0, d.parents.indexOf(d.comparedTo ?? "")));
     dd.onChange = (v) => {
       parentIndex = Number(v);
@@ -1189,22 +1189,22 @@ function renderDetails(): void {
 
 /** 多选时右下角：所选提交的清单（新的在前，和列表顺序一致） */
 function renderMultiInfo(list: Commit[]): void {
-  infoEl.appendChild(el("div", "msg-subject", `已选中 ${list.length} 个提交`));
+  infoEl.appendChild(el("div", "msg-subject", `${list.length} commits selected`));
   infoEl.appendChild(
-    el("div", "multi-hint", "文件列表是这些提交合起来的改动：同一个文件改了多次只算一次，双击看「最早改动之前 ↔ 最后改动之后」的差异。"),
+    el("div", "multi-hint", "The file list combines the changes of these commits: a file changed several times appears once, and double-clicking shows the diff from before its first change to after its last."),
   );
   const box = el("div", "multi-list");
   for (const c of list.slice(0, 300)) {
     const r = el("div", `multi-row${c.parents.length > 1 ? " merge" : ""}`);
     const h = el("a", "hash", c.hash.slice(0, 8));
-    h.title = "点击复制完整哈希";
+    h.title = "Click to copy the full hash";
     h.addEventListener("click", () => send({ type: "copy", text: c.hash }));
     const subj = el("span", "multi-subject", c.subject);
     subj.title = c.subject;
     r.append(h, subj, el("span", "multi-author", c.author), el("span", "multi-date", fmtShortDate(c.date)));
     box.appendChild(r);
   }
-  if (list.length > 300) box.appendChild(el("div", "placeholder", `…另外 ${list.length - 300} 个`));
+  if (list.length > 300) box.appendChild(el("div", "placeholder", `…and ${list.length - 300} more`));
   infoEl.appendChild(box);
 }
 
@@ -1235,14 +1235,14 @@ function buildTree(files: FileChange[]): DirNode {
 
 const fileName = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 const STATUS_TEXT: Record<string, string> = {
-  A: "新增",
-  M: "修改",
-  D: "删除",
-  R: "重命名",
-  C: "复制",
-  T: "类型变更",
-  U: "未合并",
-  X: "未知",
+  A: "Added",
+  M: "Modified",
+  D: "Deleted",
+  R: "Renamed",
+  C: "Copied",
+  T: "Type changed",
+  U: "Unmerged",
+  X: "Unknown",
 };
 
 /** 根节点（仓库名）折叠状态用的键，不会和真实目录路径重名 */
@@ -1250,7 +1250,7 @@ const ROOT_KEY = "\0root";
 
 function renderFileTree(files: FileChange[]): void {
   if (!files.length) {
-    filesEl.appendChild(el("div", "placeholder", multi ? "这些提交合起来没有改动文件" : "这个提交没有改动文件"));
+    filesEl.appendChild(el("div", "placeholder", multi ? "These commits have no changed files in total" : "This commit changes no files"));
     return;
   }
   const folder = (open: boolean): HTMLElement => {
@@ -1264,7 +1264,7 @@ function renderFileTree(files: FileChange[]): void {
     row.style.paddingLeft = `${4 + depth * 18}px`;
     row.dataset.dir = key;
     row.setAttribute("aria-expanded", String(!collapsed));
-    row.append(twisty(!collapsed), folder(!collapsed), el("span", "dirname", name), el("span", "count", `${count} 个文件`));
+    row.append(twisty(!collapsed), folder(!collapsed), el("span", "dirname", name), el("span", "count", `${count} file${count === 1 ? "" : "s"}`));
     if (extra) row.appendChild(el("span", "count", extra));
     return row;
   };
@@ -1287,25 +1287,17 @@ function renderFileTree(files: FileChange[]): void {
       const row = el("div", `file-row file s-${f.status}`);
       row.style.paddingLeft = `${4 + depth * 18}px`;
       row.dataset.path = f.path;
-      row.title = `${STATUS_TEXT[f.status] ?? f.status}：${f.oldPath ? `${f.oldPath} → ` : ""}${f.path}\n双击查看差异`;
+      row.title = `${STATUS_TEXT[f.status] ?? f.status}: ${f.oldPath ? `${f.oldPath} → ` : ""}${f.path}\nDouble-click to show the diff`;
       row.append(twisty(null), treeFileIconEl(fileName(f.path)), el("span", "fname", fileName(f.path)));
       if (f.oldPath) row.appendChild(el("span", "dim", `← ${f.oldPath}`));
-      if (f.status !== "D") {
-        // 状态用文件名颜色表示（修改蓝 / 新增绿 / 删除灰），行尾只有悬停时才出现的「打开」
-        const trail = el("span", "trail");
-        const open = el("button", "open-file", "打开");
-        open.title = "打开工作区中的这个文件";
-        open.dataset.open = f.path;
-        trail.appendChild(open);
-        row.appendChild(trail);
-      }
+      // 状态用文件名颜色表示（修改蓝 / 新增绿 / 删除灰），行尾不放任何按钮
       if (f.path === selectedFile) row.classList.add("selected");
       filesEl.appendChild(row);
     }
   };
 
   // 最上面是仓库根节点：仓库名 + 文件总数，和 IDEA 一样
-  const rootName = repo?.repos.find((r) => r.root === repo?.root)?.label ?? "仓库";
+  const rootName = repo?.repos.find((r) => r.root === repo?.root)?.label ?? "Repository";
   const rootCollapsed = collapsedDirs.has(ROOT_KEY);
   filesEl.appendChild(dirRow(ROOT_KEY, rootName, files.length, 0, rootCollapsed));
   if (!rootCollapsed) walk(buildTree(files), 1);
@@ -1348,11 +1340,6 @@ function clickFilePath(path: string, plain: boolean): void {
 
 filesEl.addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
-  const openBtn = t.closest<HTMLElement>("[data-open]");
-  if (openBtn) {
-    send({ type: "openWorkingFile", path: openBtn.dataset.open! });
-    return;
-  }
   const row = t.closest<HTMLElement>(".file-row");
   if (!row) return;
   if (row.dataset.dir !== undefined) {
@@ -1366,7 +1353,7 @@ filesEl.addEventListener("click", (e) => {
 });
 filesEl.addEventListener("dblclick", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>(".file-row.file");
-  if (row && !(e.target as HTMLElement).closest("[data-open]")) openDiff(row.dataset.path!);
+  if (row) openDiff(row.dataset.path!);
 });
 filesEl.addEventListener("keydown", (e) => {
   const rows = [...filesEl.querySelectorAll<HTMLElement>(".file-row.file")];
@@ -1396,26 +1383,26 @@ function renderInfo(d: CommitDetails): void {
     meta.appendChild(r);
   };
   const hash = el("a", "hash", d.hash);
-  hash.title = "点击复制";
+  hash.title = "Click to copy";
   hash.addEventListener("click", () => send({ type: "copy", text: d.hash }));
-  line("提交", hash);
-  line("作者", `${d.author} <${d.authorEmail}>，${fmtFullDate(d.authorDate)}`);
+  line("Commit", hash);
+  line("Author", `${d.author} <${d.authorEmail}> on ${fmtFullDate(d.authorDate)}`);
   if (d.committer !== d.author || d.committerEmail !== d.authorEmail || d.committerDate !== d.authorDate) {
-    line("提交者", `${d.committer} <${d.committerEmail}>，${fmtFullDate(d.committerDate)}`);
+    line("Committer", `${d.committer} <${d.committerEmail}> on ${fmtFullDate(d.committerDate)}`);
   }
   if (d.parents.length) {
     const links = d.parents.map((p) => {
       const a = el("a", "hash", p.slice(0, 8));
-      a.title = `跳到父提交 ${p}`;
+      a.title = `Go to parent ${p}`;
       a.addEventListener("click", () => jumpTo(p));
       return a;
     });
     const nodes: (Node | string)[] = [];
     links.forEach((a, i) => nodes.push(...(i ? [" ", a] : [a])));
-    line(d.parents.length > 1 ? "父提交（合并）" : "父提交", ...nodes);
+    line(d.parents.length > 1 ? "Parents (merge)" : "Parent", ...nodes);
   }
   const refs = refsByHash.get(d.hash);
-  if (refs?.length) line("引用", refBadges(refs, d.hash, 50));
+  if (refs?.length) line("Refs", refBadges(refs, d.hash, 50));
   infoEl.appendChild(meta);
 }
 
@@ -1752,6 +1739,7 @@ function report(): unknown {
       message: details.message,
       domFileRows: [...filesEl.querySelectorAll<HTMLElement>(".file-row")].map(rowText),
       hasCompareSelect: !!filesHeader.querySelector(".dd"),
+      hasRowButtons: !!filesEl.querySelector("button"),
       selectable: { files: getComputedStyle(filesEl).userSelect, branches: getComputedStyle(branchTree).userSelect, info: getComputedStyle(infoEl).userSelect },
       infoText: infoEl.innerText,
     },
