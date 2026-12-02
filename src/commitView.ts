@@ -243,8 +243,8 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         break;
       case "conflictAction":
         if (m.action === "ours" || m.action === "theirs") await this.conflicts.accept(m.root, m.paths, m.action);
-        else if (m.action === "merge") {
-          if (m.paths[0]) await this.conflicts.openMerge(m.root, m.paths[0]);
+        else if (m.action === "merge" || m.action === "open") {
+          if (m.paths[0]) await this.conflicts.openMerge(m.root, m.paths[0], m.action === "open");
         } else await this.conflicts.reopen(m.root, m.paths);
         break;
       case "testReport":

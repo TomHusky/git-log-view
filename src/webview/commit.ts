@@ -475,14 +475,21 @@ function buildBanner(r: RepoSnapshot): HTMLElement {
   );
   const bb = el("div", "bb");
   const btn = (label: string, act: string, primary = false): HTMLElement => {
-    const x = el("button", `sbtn${primary ? " p" : ""}`, label);
+    const x = el("button", `sbtn${primary ? " p" : ""}`);
     x.type = "button";
     x.dataset.op = act;
+    // 放弃合并：前面加个 ×，一眼看出是取消
+    if (act === "abort") {
+      x.classList.add("abort");
+      x.title = `${label}: discard this ${textOf(r).what} and go back to where you were`;
+      x.appendChild(icon("close"));
+    }
+    x.appendChild(el("span", "", label));
     return x;
   };
   if (nc) bb.appendChild(btn("Resolve…", "resolve", true));
   if (t.skip) bb.appendChild(btn(t.skip, "skip"));
-  if (r.op) bb.appendChild(btn("Abort", "abort"));
+  if (r.op) bb.appendChild(btn(t.abort, "abort"));
   if (bb.childElementCount) b.appendChild(bb);
   return b;
 }
@@ -832,9 +839,15 @@ function rollback(): void {
 }
 
 /** 单击文件：选中；差异已经开着时（且是普通单击，不是多选）顺便把差异切到这个文件 */
-function clickFile(n: RowNode, mode: "single" | "range" | "toggle"): void {
+function clickFile(n: RowNode, mode: "single" | "range" | "toggle", byMouse = false): void {
   selectKey(n.key, mode);
-  if (diffOpen && mode === "single" && n.row) send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
+  if (mode !== "single" || !n.row) return;
+  // 冲突文件：单击就打开它的合并编辑器（开着就切过去），焦点留在列表里，接着点下一个就切换
+  if (n.row.status === "U") {
+    if (byMouse) send({ type: "conflictAction", root: n.root!, paths: [n.row.path], action: "open" });
+    return;
+  }
+  if (diffOpen) send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
 }
 
 /** 分支名上的菜单：先向宿主要分支列表，回来了再弹 */
@@ -920,7 +933,7 @@ changesEl.addEventListener("click", (e) => {
     return;
   }
   if (n.kind === "file") {
-    clickFile(n, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single");
+    clickFile(n, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single", true);
   } else if (n.collapsed !== undefined) {
     toggleCollapsed(n.key);
   }
@@ -1287,6 +1300,12 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "rollback":
       rollbackBtn.click();
       break;
+    case "clickFile": {
+      // 鼠标单击文件行（冲突文件会打开合并编辑器）
+      const n = nodes.find((x) => x.row?.path === arg);
+      if (n) clickFile(n, "single", true);
+      break;
+    }
     case "rowAct": {
       // 冲突文件行上的按钮：{ path, act: "c-ours" | "c-theirs" | "c-merge" | "c-reopen" }
       const a = arg as { path: string; act: string };

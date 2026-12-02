@@ -872,7 +872,7 @@ export async function run(): Promise<void> {
     await cv("focus", game);
     let r = await cvUntil((x) => x.banner.length > 0, "Commit 视图出现合并横幅");
     assert.match(r.banner[0], /^Merging develop into feature-dialog \/ 3 conflicts to resolve$/);
-    assert.deepEqual(r.bannerButtons, ["Resolve…", "Abort"]);
+    assert.deepEqual(r.bannerButtons, ["Resolve…", "Abort Merge"]);
     assert.ok(r.heads.some((h) => h.startsWith("game-server feature-dialog 3")), r.heads.join(" | "));
     assert.equal(r.commitLabel, "Commit Merge");
     assert.equal(r.pushLabel, "Commit Merge and Push");
@@ -882,6 +882,20 @@ export async function run(): Promise<void> {
     assert.equal(r.amendVisible, false, "合并时不能修订");
     assert.ok(r.locked >= 2, "自动合并好的文件勾选框锁住");
     assert.ok(r.conflictActs.includes("AppPackageEnum.java:c-merge") && r.conflictActs.includes("LegacyRoute.java:c-ours") && !r.conflictActs.includes("LegacyRoute.java:c-merge"), r.conflictActs.join(" | "));
+
+    // 单击冲突文件就打开它的合并编辑器，再点另一个就切过去（前一个还开着）
+    await cv("clickFile", R);
+    await mergeOpen(R);
+    await cv("clickFile", E);
+    await mergeOpen(E);
+    assert.ok(api.conflicts.hasMerge(game, R), "切换时前一个合并编辑器还开着");
+    const activeLabel = (): string | undefined => vscode.window.tabGroups.activeTabGroup.activeTab?.label;
+    await poll(async () => activeLabel(), (x) => x === "AppPackageEnum.java (Merge)", "切到 AppPackageEnum 的合并编辑器");
+    await cv("clickFile", R);
+    await poll(async () => activeLabel(), (x) => x === "RouteEnum.java (Merge)", "再点 RouteEnum 切回它");
+    // 一边删了的文件没法逐块合并：单击后切到 Conflicts 列表并选中它
+    await cv("clickFile", L);
+    await poll(() => cf("report"), (x) => x.selected[0] === L, "Conflicts 列表选中 LegacyRoute");
 
     // 横幅上的 Resolve…：打开 Conflicts 标签页
     await cv("banner", "resolve");

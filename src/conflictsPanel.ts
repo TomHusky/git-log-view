@@ -20,6 +20,7 @@ export class ConflictsController implements vscode.Disposable {
   private pending: ConflictsToWebview[] = [];
   /** 打开时要切到的项目 */
   private focusRoot: string | undefined;
+  private selectPath: string | undefined;
   private readonly merges = new Map<string, MergeEditorPanel>();
   private testWaiter: ((r: unknown) => void) | undefined;
   private readonly disposables: vscode.Disposable[] = [];
@@ -53,16 +54,17 @@ export class ConflictsController implements vscode.Disposable {
 
   // ------------------------------------------------------------ Conflicts 标签页
 
-  /** 打开（或切到）Conflicts 标签页；root：先显示哪个项目 */
-  async openConflicts(root?: string): Promise<void> {
+  /** 打开（或切到）Conflicts 标签页；root：先显示哪个项目，select：选中哪个文件 */
+  async openConflicts(root?: string, select?: string, preserveFocus = false): Promise<void> {
     await this.model.refresh();
     this.focusRoot = root;
+    this.selectPath = select;
     if (this.panel) {
-      this.panel.reveal(vscode.ViewColumn.Active);
+      this.panel.reveal(vscode.ViewColumn.Active, preserveFocus);
       this.pushState();
       return;
     }
-    const panel = vscode.window.createWebviewPanel("gitLogView.conflicts", "Conflicts", vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel("gitLogView.conflicts", "Conflicts", { viewColumn: vscode.ViewColumn.Active, preserveFocus }, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "dist"), vscode.Uri.joinPath(this.extensionUri, "media")],
@@ -91,8 +93,9 @@ export class ConflictsController implements vscode.Disposable {
 
   private pushState(): void {
     if (!this.panel) return;
-    this.post({ type: "state", repos: this.conflictRepos(), focus: this.focusRoot });
+    this.post({ type: "state", repos: this.conflictRepos(), focus: this.focusRoot, select: this.selectPath });
     this.focusRoot = undefined;
+    this.selectPath = undefined;
   }
 
   private onModelChange(): void {
@@ -165,12 +168,12 @@ export class ConflictsController implements vscode.Disposable {
     }
   }
 
-  /** 打开三栏合并编辑器 */
-  async openMerge(root: string, rel: string): Promise<void> {
+  /** 打开三栏合并编辑器（已经开着就切过去）；preserveFocus：焦点留在原地（左侧单击切换文件时） */
+  async openMerge(root: string, rel: string, preserveFocus = false): Promise<void> {
     const k = key(root, rel);
     const open = this.merges.get(k);
     if (open) {
-      open.reveal();
+      open.reveal(preserveFocus);
       return;
     }
     let input;
@@ -186,16 +189,14 @@ export class ConflictsController implements vscode.Disposable {
       return;
     }
     const t = this.textFor(root);
-    if (input.binary) {
-      void vscode.window.showWarningMessage(`${path.posix.basename(rel)} is a binary file: use ${t.acceptYours} or ${t.acceptTheirs}`);
+    // 二进制 / 一边删了：没法逐块合并，切到 Conflicts 列表选中它，在那里二选一
+    if (input.binary || input.ours === null || input.theirs === null) {
+      const why = input.binary ? "is a binary file" : `was deleted in ${input.ours === null ? t.yours : t.theirs}`;
+      vscode.window.setStatusBarMessage(`$(warning) ${path.posix.basename(rel)} ${why}: use ${t.acceptYours} or ${t.acceptTheirs}`, 6000);
+      await this.openConflicts(root, rel, preserveFocus);
       return;
     }
-    if (input.ours === null || input.theirs === null) {
-      const gone = input.ours === null ? t.yours : t.theirs;
-      void vscode.window.showWarningMessage(`${path.posix.basename(rel)} was deleted in ${gone}: use ${t.acceptYours} or ${t.acceptTheirs}`);
-      return;
-    }
-    const panel = new MergeEditorPanel(this.extensionUri, root, rel, input, t, this.log, {
+    const panel = new MergeEditorPanel(this.extensionUri, root, rel, input, t, this.log, preserveFocus, {
       acceptSide: (side) => this.accept(root, [rel], side),
       saved: async () => {
         await this.model.refresh();

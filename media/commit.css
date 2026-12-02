@@ -1107,3 +1107,16 @@ body.vscode-light .fi svg {
 .amend-row[hidden] {
   display: none;
 }
+.sbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sbtn .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.6;
+}
+.sbtn.abort .icon {
+  color: var(--c-conflict);
+}

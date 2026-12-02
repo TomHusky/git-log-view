@@ -257,7 +257,8 @@ export type CommitToWebview =
 // ---------------------------------------------------------------- 左侧提交视图：冲突相关（追加到 CommitToHost）
 
 export type OpAction = "resolve" | "abort" | "skip";
-export type ConflictAction = "ours" | "theirs" | "merge" | "reopen";
+/** open：单击冲突文件，打开（或切到）它的合并编辑器但焦点留在原地；merge：双击 / 按钮，焦点进编辑器 */
+export type ConflictAction = "ours" | "theirs" | "merge" | "open" | "reopen";
 
 // ---------------------------------------------------------------- Conflicts 标签页
 
@@ -269,7 +270,7 @@ export interface ConflictRepo {
 }
 
 export type ConflictsToWebview =
-  | { type: "state"; repos: ConflictRepo[]; focus?: string }
+  | { type: "state"; repos: ConflictRepo[]; focus?: string; select?: string }
   | { type: "test"; action: string; arg?: unknown };
 
 export type ConflictsToHost =

@@ -34,13 +34,14 @@ export class MergeEditorPanel {
     private readonly input: MergeInput,
     private readonly text: OpText,
     private readonly log: vscode.OutputChannel,
+    preserveFocus: boolean,
     private readonly cb: MergeCallbacks,
   ) {
     // 换行符和末尾换行照你这边的版本（没有就照他们的）
     const like = splitLines(input.ours ?? input.theirs ?? input.base ?? "");
     this.eol = like.eol;
     this.finalNewline = like.finalNewline || !(input.ours ?? input.theirs ?? input.base);
-    this.panel = vscode.window.createWebviewPanel("gitLogView.merge", `${path.posix.basename(rel)} (Merge)`, vscode.ViewColumn.Active, {
+    this.panel = vscode.window.createWebviewPanel("gitLogView.merge", `${path.posix.basename(rel)} (Merge)`, { viewColumn: vscode.ViewColumn.Active, preserveFocus }, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist"), vscode.Uri.joinPath(extensionUri, "media")],
@@ -54,8 +55,8 @@ export class MergeEditorPanel {
     });
   }
 
-  reveal(): void {
-    this.panel.reveal(vscode.ViewColumn.Active);
+  reveal(preserveFocus = false): void {
+    this.panel.reveal(vscode.ViewColumn.Active, preserveFocus);
   }
 
   close(): void {

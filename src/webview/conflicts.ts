@@ -49,6 +49,8 @@ groupChk.type = "checkbox";
 groupLabel.append(groupChk, el("span", "", "Group files by directory"));
 const abortLink = el("a", "abort");
 abortLink.dataset.act = "abort";
+const abortText = el("span");
+abortLink.append(icon("close"), abortText);
 foot.append(groupLabel, el("span", "spacer"), abortLink);
 
 const segs = (parts: Seg[]): Node[] => parts.map((p) => (typeof p === "string" ? document.createTextNode(p) : el("b", "", p.b)));
@@ -142,7 +144,8 @@ function render(): void {
         ? `${baseName(one.path)} was deleted on one side: accept one side.`
         : "Double-click a file to merge it.";
   groupChk.checked = persist.group;
-  abortLink.textContent = r.op ? `${t.abort}…` : "";
+  abortText.textContent = r.op ? `${t.abort}…` : "";
+  abortLink.title = r.op ? `Discard this ${t.what} and go back to where you were` : "";
   abortLink.hidden = !r.op;
 }
 
@@ -268,6 +271,11 @@ window.addEventListener("message", (ev: MessageEvent<ConflictsToWebview>) => {
     if (m.focus) {
       current = m.focus;
       selected.clear();
+    }
+    if (m.select) {
+      selected.clear();
+      selected.add(m.select);
+      anchor = m.select;
     }
     if (!repos.some((r) => r.root === current)) current = repos.find((r) => r.files.length)?.root ?? repos[0]?.root ?? "";
     render();
