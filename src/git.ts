@@ -673,3 +673,41 @@ export async function updateBranch(root: string, name: string): Promise<void> {
 export async function fetchAll(root: string): Promise<void> {
   await git(root, ["fetch", "--all", "--prune"], NET);
 }
+
+// ---------------------------------------------------------------- 左侧「提交」视图的项目行
+
+/** 本地分支的上游和领先 / 落后数；没有上游时返回 null（数字是上次 fetch 时的，fetch 之后才准） */
+export async function getUpstreamTrack(root: string, branch: string): Promise<{ upstream: string; ahead: number; behind: number; gone: boolean } | null> {
+  const out = (await gitOrNull(root, ["for-each-ref", "--format=%(upstream:short)%1f%(upstream:track,nobracket)", `refs/heads/${branch}`])) ?? "";
+  const [upstream = "", track = ""] = out.replace(/\n$/, "").split("\x1f");
+  return upstream ? { upstream, ...parseTrack(track) } : null;
+}
+
+export interface PullResult {
+  status: "updated" | "upToDate" | "skipped";
+  /** 拉下来的提交数 */
+  commits: number;
+  /** skipped 的原因 */
+  reason?: string;
+}
+
+/** 更新当前分支（pull --ff-only）。游离 HEAD、没有上游时跳过；分叉了快进不了时抛错 */
+export async function pullCurrent(root: string): Promise<PullResult> {
+  const before = await getHead(root);
+  if (!before.branch) return { status: "skipped", commits: 0, reason: "HEAD is detached" };
+  if (!(await getUpstreamTrack(root, before.branch))) return { status: "skipped", commits: 0, reason: `${before.branch} has no upstream` };
+  await updateBranch(root, before.branch);
+  const after = (await getHead(root)).hash;
+  if (!before.hash || !after || before.hash === after) return { status: "upToDate", commits: 0 };
+  const n = Number((await git(root, ["rev-list", "--count", `${before.hash}..${after}`])).trim());
+  return { status: "updated", commits: n };
+}
+
+/** 分支菜单用：本地分支和远程分支的短名 */
+export async function listBranches(root: string): Promise<{ local: string[]; remote: string[] }> {
+  const refs = await getRefs(root);
+  return {
+    local: refs.filter((r) => r.type === "head").map((r) => r.name),
+    remote: refs.filter((r) => r.type === "remote").map((r) => r.name),
+  };
+}

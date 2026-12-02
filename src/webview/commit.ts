@@ -1,13 +1,14 @@
-// 左侧「提交」视图的界面（参考 IDEA 的 Commit 工具窗口）：
-//   工具栏：刷新 / 回滚 / 分组方式 / 展开 / 折叠
-//   改动列表：每个文件一个勾选框 + 文件类型图标 + 按状态着色的文件名 + 灰色的所在目录；分组「更改」「未跟踪的文件」「冲突」
-//   下面：修订上次提交、历史信息、提交信息框、提交 / 提交并推送
-// 草稿、分组方式、折叠状态、分隔条位置都存在 webview 状态里，重启 VS Code 后还在。
+// 左侧「提交」视图的界面（参考 IDEA 的 Commit 工具窗口），工作区里有多个项目时：
+//   总览：每个项目一行——名字（有改动时变色）、分支（点了切分支）、改动数、↓落后（点了拉取）、↑领先（点了推送），
+//         悬停换成 拉取 / 推送 / ⋯ 按钮；工具栏可以全部拉取、全部 fetch。没有提交框，不会提交错地方。
+//   聚焦：点一个项目，其它项目收起，它展开改动（勾选框 + 文件图标 + 着色的文件名），下面升起提交框，
+//         提交框上写着提交到哪；⌘ / Ctrl + 点可以同时聚焦几个项目一起提交。Esc 或「All projects」回到总览。
+// 只有一个项目时一直是聚焦状态。草稿（每个项目各一份）、分组方式、折叠、聚焦的项目都存在 webview 状态里。
 
-import type { ChangeRow, CommitSnapshot, CommitToHost, CommitToWebview, FileRef, RepoSnapshot } from "../shared/protocol";
+import type { ChangeRow, CommitSnapshot, CommitToHost, CommitToWebview, FileRef, RepoAction, RepoSnapshot } from "../shared/protocol";
 import { el, icon, svgIcon, type IconName } from "./dom";
 import { fileIconEl, folderIconEl } from "./fileIcons";
-import { PopupMenu, type MenuItem } from "./menu";
+import { clickMenuItem, menuState, PopupMenu, type MenuItem } from "./menu";
 
 declare function acquireVsCodeApi(): {
   postMessage(m: unknown): void;
@@ -20,7 +21,8 @@ const send = (m: CommitToHost): void => vsc.postMessage(m);
 const isMac = navigator.platform.toLowerCase().includes("mac");
 
 interface Persist {
-  message: string;
+  /** 每组聚焦项目各自的提交信息草稿（键是项目路径用换行连起来） */
+  drafts: Record<string, string>;
   amend: boolean;
   /** 勾选「修订」时自动填进来的上次提交信息：取消勾选时如果没改过就清掉 */
   filled: string;
@@ -29,8 +31,19 @@ interface Persist {
   collapsed: string[];
   /** 提交信息区的高度（px） */
   msgHeight: number;
+  /** 聚焦的项目（多个项目时） */
+  focus: string[];
 }
-const persist: Persist = { message: "", amend: false, filled: "", group: "flat", collapsed: [], msgHeight: 190, ...((vsc.getState() as Partial<Persist> | undefined) ?? {}) };
+const persist: Persist = {
+  drafts: {},
+  amend: false,
+  filled: "",
+  group: "flat",
+  collapsed: [],
+  msgHeight: 190,
+  focus: [],
+  ...((vsc.getState() as Partial<Persist> | undefined) ?? {}),
+};
 const save = (): void => vsc.setState(persist);
 
 let snap: CommitSnapshot = { repos: [], busy: false };
@@ -55,6 +68,28 @@ function checkbox(state: 0 | 1 | 2): HTMLElement {
 const baseName = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 const dirName = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const keyOf = (root: string, p: string): string => `${root}\0${p}`;
+const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+const isMulti = (): boolean => snap.repos.length > 1;
+/** 聚焦的项目：多个项目时是用户点的；只有一个项目时就是它 */
+function focusRoots(): string[] {
+  if (!isMulti()) return snap.repos.map((r) => r.root);
+  const live = new Set(snap.repos.map((r) => r.root));
+  return persist.focus.filter((r) => live.has(r));
+}
+const focusedRepos = (): RepoSnapshot[] => {
+  const f = new Set(focusRoots());
+  return snap.repos.filter((r) => f.has(r.root));
+};
+const draftKey = (): string => focusRoots().join("\n");
+const repoOf = (root: string): RepoSnapshot | undefined => snap.repos.find((r) => r.root === root);
+
+/** 项目的状态色：有冲突 = 红，有已跟踪的改动 = 蓝，只有未跟踪的新文件 = 粉，干净 = 默认 */
+function repoState(r: RepoSnapshot): "" | "C" | "M" | "U" {
+  if (!r.changes.length) return "";
+  if (r.changes.some((c) => c.status === "U")) return "C";
+  return r.changes.some((c) => c.status !== "?") ? "M" : "U";
+}
 
 // ================================================================ DOM
 
@@ -69,6 +104,14 @@ function toolBtn(name: IconName, title: string, onClick: () => void): HTMLButton
   b.addEventListener("click", onClick);
   return b;
 }
+const updateAllBtn = toolBtn("download", "Update All Projects", () => {
+  if (isMulti()) send({ type: "allAction", action: "update" });
+  else if (snap.repos[0]) send({ type: "repoAction", root: snap.repos[0].root, action: "update" });
+});
+const fetchBtn = toolBtn("fetch", "Fetch All Projects", () => {
+  if (isMulti()) send({ type: "allAction", action: "fetch" });
+  else if (snap.repos[0]) send({ type: "repoAction", root: snap.repos[0].root, action: "fetch" });
+});
 const refreshBtn = toolBtn("refresh", "Refresh", () => send({ type: "refresh" }));
 const rollbackBtn = toolBtn("rollback", "Rollback (selected files, or checked files when nothing is selected)", () => rollback());
 const groupBtn = toolBtn("tree", "Group by Directory", () => {
@@ -78,20 +121,36 @@ const groupBtn = toolBtn("tree", "Group by Directory", () => {
 });
 const expandBtn = toolBtn("expand", "Expand All", () => setAllCollapsed(false));
 const collapseBtn = toolBtn("collapse", "Collapse All", () => setAllCollapsed(true));
-const sep = el("span", "tool-sep");
 // 有新版本时才出现，在工具栏最右边（逻辑和 claude-chat 的更新提示一样：点一下重新检查，确认后下载安装）
 const updateBtn = el("button", "update-btn");
 updateBtn.type = "button";
 updateBtn.hidden = true;
 updateBtn.addEventListener("click", () => send({ type: "installUpdate" }));
-toolbar.append(refreshBtn, rollbackBtn, sep, groupBtn, expandBtn, collapseBtn, el("span", "tool-spacer"), updateBtn);
+toolbar.append(updateAllBtn, fetchBtn, refreshBtn, rollbackBtn, el("span", "tool-sep"), groupBtn, expandBtn, collapseBtn, el("span", "tool-spacer"), updateBtn);
+
+// 聚焦时顶上的「‹ All projects」
+const crumb = el("div", "crumb");
+const crumbIn = el("div", "crumb-in");
+const backBtn = el("button", "back");
+backBtn.type = "button";
+backBtn.title = "Back to all projects (Esc)";
+backBtn.append(icon("chevron"), el("span", "", "All projects"));
+backBtn.addEventListener("click", () => setFocus([]));
+const crumbInfo = el("span", "crumb-info");
+crumbIn.append(backBtn, el("span", "tool-spacer"), crumbInfo);
+crumb.appendChild(el("div", "fold")).appendChild(crumbIn);
 
 const changesEl = el("div", "changes");
 changesEl.tabIndex = 0;
 
-const splitter = el("div", "splitter");
+// 总览时底部的提示
+const idle = el("div", "idle");
 
+const msgWrap = el("div", "msg-wrap");
+const msgFold = el("div", "fold");
+const splitter = el("div", "splitter");
 const msgPane = el("div", "msg-pane");
+const target = el("div", "target");
 const amendRow = el("div", "amend-row");
 const amendLabel = el("label", "amend");
 const amendChk = el("input");
@@ -105,24 +164,25 @@ historyBtn.appendChild(icon("log"));
 amendRow.append(amendLabel, historyBtn);
 
 const msg = el("textarea", "message");
-msg.placeholder = "Commit Message";
 msg.spellcheck = false;
 
 const info = el("div", "info");
 const buttons = el("div", "buttons");
 const commitBtn = el("button", "primary", "Commit");
-const pushBtn = el("button", "secondary", "Commit and Push…");
+const pushBtn = el("button", "secondary", "Commit and Push");
 commitBtn.title = `${isMac ? "⌘" : "Ctrl"}+Enter`;
 buttons.append(commitBtn, pushBtn);
-msgPane.append(amendRow, msg, info, buttons);
+msgPane.append(target, amendRow, msg, info, buttons);
+msgFold.append(splitter, msgPane);
+msgWrap.appendChild(msgFold);
 
-app.append(toolbar, changesEl, splitter, msgPane);
+app.append(toolbar, crumb, changesEl, idle, msgWrap);
 
-msg.value = persist.message;
+msg.value = persist.drafts[persist.focus.join("\n")] ?? "";
 amendChk.checked = persist.amend;
 
 function applyLayout(): void {
-  const max = Math.max(150, app.clientHeight - 140);
+  const max = Math.max(150, app.clientHeight - 160);
   msgPane.style.height = `${Math.min(persist.msgHeight, max)}px`;
 }
 applyLayout();
@@ -131,7 +191,7 @@ new ResizeObserver(applyLayout).observe(app);
 // ================================================================ 数据 → 行
 
 interface RowNode {
-  kind: "repo" | "group" | "dir" | "file";
+  kind: "group" | "dir" | "file";
   key: string;
   depth: number;
   label: string;
@@ -161,49 +221,32 @@ const triState = (rows: { checked: boolean }[]): 0 | 1 | 2 => {
   return n === 0 ? 0 : n === rows.length ? 1 : 2;
 };
 
+/** 当前画出来的行（只有聚焦的项目才有） */
 let nodes: RowNode[] = [];
 
-function buildNodes(): RowNode[] {
+function buildNodes(repo: RepoSnapshot): RowNode[] {
   const out: RowNode[] = [];
   const collapsed = new Set(persist.collapsed);
-  const multi = snap.repos.length > 1;
-  for (const repo of snap.repos) {
-    if (multi && !repo.changes.length && !repo.error) continue;
-    let depth = 0;
-    const repoKey = `repo:${repo.root}`;
-    if (multi) {
-      out.push({
-        kind: "repo",
-        key: repoKey,
-        depth: 0,
-        label: repo.label,
-        dim: repo.error ? `Error: ${repo.error}` : (repo.branch ?? "detached HEAD"),
-        files: repo.changes.map((c) => ({ root: repo.root, path: c.path })),
-        checked: triState(repo.changes),
-        collapsed: collapsed.has(repoKey),
-      });
-      if (collapsed.has(repoKey)) continue;
-      depth = 1;
-    }
-    for (const g of GROUPS) {
-      const list = repo.changes.filter(g.test);
-      if (!list.length) continue;
-      const gKey = `group:${repo.root}:${g.id}`;
-      const isCollapsed = collapsed.has(gKey);
-      out.push({
-        kind: "group",
-        key: gKey,
-        depth,
-        label: g.label,
-        count: list.length,
-        files: list.map((c) => ({ root: repo.root, path: c.path })),
-        checked: triState(list),
-        collapsed: isCollapsed,
-      });
-      if (isCollapsed) continue;
-      if (persist.group === "flat") pushFlat(out, repo, list, depth + 1);
-      else pushTree(out, repo, list, depth + 1, collapsed, gKey);
-    }
+  const depth = 1;
+  for (const g of GROUPS) {
+    const list = repo.changes.filter(g.test);
+    if (!list.length) continue;
+    const gKey = `group:${repo.root}:${g.id}`;
+    const isCollapsed = collapsed.has(gKey);
+    out.push({
+      kind: "group",
+      key: gKey,
+      depth,
+      label: g.label,
+      count: list.length,
+      files: list.map((c) => ({ root: repo.root, path: c.path })),
+      checked: triState(list),
+      collapsed: isCollapsed,
+      root: repo.root,
+    });
+    if (isCollapsed) continue;
+    if (persist.group === "flat") pushFlat(out, repo, list, depth + 1);
+    else pushTree(out, repo, list, depth + 1, collapsed, gKey);
   }
   return out;
 }
@@ -273,6 +316,7 @@ function pushTree(out: RowNode[], repo: RepoSnapshot, list: ChangeRow[], depth: 
         files: files.map((c) => ({ root: repo.root, path: c.path })),
         checked: triState(files),
         collapsed: isCollapsed,
+        root: repo.root,
       });
       if (!isCollapsed) walk(dir, depth + 1);
     }
@@ -283,28 +327,197 @@ function pushTree(out: RowNode[], repo: RepoSnapshot, list: ChangeRow[], depth: 
   walk(root, depth);
 }
 
+// ================================================================ 项目块
+
+interface Block {
+  el: HTMLElement;
+  head: HTMLElement;
+  bin: HTMLElement;
+  clearTimer?: ReturnType<typeof setTimeout>;
+}
+const blocks = new Map<string, Block>();
+
+function blockFor(root: string): Block {
+  let b = blocks.get(root);
+  if (!b) {
+    const blockEl = el("div", "repo");
+    blockEl.dataset.root = root;
+    const fold = blockEl.appendChild(el("div", "fold"));
+    const head = fold.appendChild(el("div", "row rhead"));
+    head.dataset.root = root;
+    const body = fold.appendChild(el("div", "rbody"));
+    const bin = body.appendChild(el("div", "fold"));
+    b = { el: blockEl, head, bin };
+    blocks.set(root, b);
+  }
+  return b;
+}
+
+function pill(cls: string, text: string, title: string, act?: RepoAction): HTMLElement {
+  const p = el("span", `pill ${cls}`, text);
+  p.title = title;
+  if (act) p.dataset.act = act;
+  return p;
+}
+
+function actBtn(name: IconName, title: string, act: string): HTMLElement {
+  const b = el("span", "act");
+  b.title = title;
+  b.dataset.act = act;
+  b.appendChild(icon(name));
+  return b;
+}
+
+function buildHead(r: RepoSnapshot, focused: boolean): Element[] {
+  const out: Element[] = [];
+  const tw = el("span", `twisty${focused ? " open" : ""}`);
+  if (isMulti()) tw.appendChild(icon("chevron"));
+  out.push(tw, icon("repo", "node-icon ricon"));
+  const name = el("span", "pname", r.label);
+  name.title = r.root;
+  out.push(name);
+  const br = el("span", "branch");
+  br.dataset.branch = "1";
+  br.title = r.upstream ? `${r.branch} → ${r.upstream}\nClick to switch branch` : r.branch ? `${r.branch} (no upstream)\nClick to switch branch` : "Detached HEAD\nClick to switch branch";
+  br.append(icon("branch"), el("span", "bn", r.branch ?? "detached HEAD"), icon("caret", "caret"));
+  out.push(br, el("span", "tool-spacer"));
+  const badges = el("span", "badges");
+  if (r.busy) badges.appendChild(el("span", "spin"));
+  else {
+    if (r.error) badges.appendChild(pill("err", "!", r.error));
+    if (r.changes.length) badges.appendChild(pill("chg", String(r.changes.length), plural(r.changes.length, "uncommitted change")));
+    if (r.behind) badges.appendChild(pill("down", `↓${r.behind}`, `${r.behind} behind ${r.upstream} — click to update`, "update"));
+    if (r.ahead) badges.appendChild(pill("up", `↑${r.ahead}`, `${r.ahead} ahead of ${r.upstream} — click to push`, "push"));
+  }
+  out.push(badges);
+  const acts = el("span", "acts");
+  acts.append(actBtn("download", "Update (pull)", "update"), actBtn("upload", "Push…", "push"), actBtn("more", "More Actions…", "more"));
+  out.push(acts);
+  return out;
+}
+
+function chip(name: IconName, label: string, act: string, n?: string, cls = ""): HTMLElement {
+  const c = el("button", `chip ${cls}`.trim());
+  c.type = "button";
+  c.dataset.act = act;
+  c.append(icon(name), el("span", "", label));
+  if (n) c.appendChild(el("span", "n", n));
+  return c;
+}
+
+function buildBody(r: RepoSnapshot): { els: HTMLElement[]; nodes: RowNode[] } {
+  const els: HTMLElement[] = [];
+  const bar = el("div", "abar");
+  bar.append(
+    chip("download", "Update", "update", r.behind ? `↓${r.behind}` : undefined, r.behind ? "down" : ""),
+    chip("upload", "Push", "push", r.ahead ? `↑${r.ahead}` : undefined, r.ahead ? "up" : ""),
+    chip("log", "Log", "log"),
+  );
+  els.push(bar);
+  if (r.error) els.push(el("div", "note error", r.error));
+  else if (!r.changes.length) {
+    const n = el("div", "note clean");
+    n.append(svgIcon(["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M5.3 8.2l1.9 1.9 3.6-3.8"], "icon"), el("span", "", "No uncommitted changes"));
+    els.push(n);
+  }
+  const ns = buildNodes(r);
+  for (const n of ns) els.push(buildRow(n));
+  return { els, nodes: ns };
+}
+
 // ================================================================ 渲染
 
 function render(): void {
   const keepScroll = changesEl.scrollTop;
-  nodes = buildNodes();
-  // 选中项里已经不存在的去掉
-  const live = new Set(nodes.filter((n) => n.kind === "file" && n.row).map((n) => n.key));
-  for (const k of [...selected]) if (!live.has(k)) selected.delete(k);
+  const multi = isMulti();
+  const focus = new Set(focusRoots());
+  const focused = focus.size > 0;
+  app.classList.toggle("multi", multi);
+  app.classList.toggle("focus", multi && focused);
+  app.classList.toggle("overview", multi && !focused);
+  app.classList.toggle("clean", focused && focusedRepos().every((r) => !r.changes.length));
 
-  changesEl.textContent = "";
-  const total = snap.repos.reduce((n, r) => n + r.changes.length, 0);
-  if (snap.repos.length === 0) changesEl.appendChild(el("div", "empty", "No git repository in this workspace"));
-  else if (total === 0) changesEl.appendChild(el("div", "empty", "No uncommitted changes"));
-  for (const n of nodes) changesEl.appendChild(buildRow(n));
+  nodes = [];
+  const order: HTMLElement[] = [];
+  for (const r of snap.repos) {
+    const b = blockFor(r.root);
+    const isCur = focus.has(r.root);
+    b.el.classList.toggle("cur", isCur);
+    b.el.classList.remove("rs-C", "rs-M", "rs-U");
+    const st = repoState(r);
+    if (st) b.el.classList.add(`rs-${st}`);
+    b.head.replaceChildren(...buildHead(r, isCur));
+    clearTimeout(b.clearTimer);
+    if (isCur) {
+      const body = buildBody(r);
+      b.bin.replaceChildren(...body.els);
+      nodes.push(...body.nodes);
+    } else if (b.bin.childElementCount) {
+      // 刚取消聚焦：等收起的动画放完再清掉内容
+      b.clearTimer = setTimeout(() => {
+        if (!focusRoots().includes(r.root)) b.bin.replaceChildren();
+      }, 400);
+    }
+    order.push(b.el);
+  }
+  const live = new Set(snap.repos.map((r) => r.root));
+  for (const [root, b] of blocks) {
+    if (!live.has(root)) {
+      b.el.remove();
+      blocks.delete(root);
+    }
+  }
+  // 顺序不变就不动 DOM（移动元素会打断动画）
+  const cur = [...changesEl.querySelectorAll<HTMLElement>(":scope > .repo")];
+  if (cur.length !== order.length || cur.some((e, i) => e !== order[i])) changesEl.replaceChildren(...order);
+  changesEl.querySelector(":scope > .empty")?.remove();
+  if (!snap.repos.length) changesEl.appendChild(el("div", "empty", "No git repository in this workspace"));
   changesEl.scrollTop = keepScroll;
 
+  // 选中项里已经不存在的去掉
+  const liveFiles = new Set(nodes.filter((n) => n.kind === "file" && n.row).map((n) => n.key));
+  for (const k of [...selected]) if (!liveFiles.has(k)) selected.delete(k);
+  for (const r of changesEl.querySelectorAll<HTMLElement>(".row.file")) r.classList.toggle("selected", selected.has(r.dataset.key!));
+
+  // 工具栏
   groupBtn.replaceChildren(icon(persist.group === "flat" ? "tree" : "list"));
   groupBtn.title = persist.group === "flat" ? "Group by Directory" : "Flat List";
   groupBtn.classList.toggle("on", persist.group === "tree");
   expandBtn.disabled = collapseBtn.disabled = !nodes.some((n) => n.collapsed !== undefined);
-  rollbackBtn.disabled = total === 0 || snap.busy;
+  groupBtn.disabled = !focused;
+  rollbackBtn.disabled = !focusedRepos().some((r) => r.changes.length) || snap.busy;
+  updateAllBtn.title = multi ? "Update All Projects (pull)" : "Update Project (pull)";
+  fetchBtn.title = multi ? "Fetch All Projects" : "Fetch";
+  updateAllBtn.disabled = fetchBtn.disabled = !snap.repos.length;
+
+  // 面包屑、总览提示
+  crumbInfo.textContent = focus.size > 1 ? `${focus.size} selected` : "";
+  const withChanges = snap.repos.filter((r) => r.changes.length).length;
+  const behind = snap.repos.filter((r) => r.behind).length;
+  idle.replaceChildren(
+    el("b", "", "Select a project to commit."),
+    document.createTextNode(` ${withChanges} of ${snap.repos.length} have uncommitted changes${behind ? `, ${behind} behind remote` : ""}. `),
+    el("span", "hint", `${isMac ? "⌘" : "Ctrl"}-click to commit several projects together.`),
+  );
+  renderTarget();
   refreshState();
+}
+
+/** 提交框顶上的「COMMIT TO」：一个项目时只写分支（项目名在上面高亮的那一行），几个项目时每个一行 */
+function renderTarget(): void {
+  const repos = focusedRepos().filter((r) => r.changes.length);
+  target.replaceChildren();
+  if (!repos.length) return;
+  target.appendChild(el("div", "lbl", "Commit to"));
+  for (const r of repos) {
+    const line = el("div", "t");
+    if (repos.length > 1) line.append(icon("repo", "ricon"), el("span", "tname", r.label));
+    const br = el("span", "tbr");
+    br.append(icon("branch"), el("span", "", r.branch ?? "detached HEAD"));
+    const n = r.changes.filter((c) => c.checked).length;
+    line.append(br, el("span", "tcount", plural(n, "file")));
+    target.appendChild(line);
+  }
 }
 
 function buildRow(n: RowNode): HTMLElement {
@@ -325,7 +538,6 @@ function buildRow(n: RowNode): HTMLElement {
     r.appendChild(el("span", "twisty"));
   }
   if (n.files.length) r.appendChild(checkbox(n.checked));
-  if (n.kind === "repo") r.appendChild(icon("repo", "node-icon"));
   if (n.kind === "dir") r.appendChild(folderIconEl(n.label.split("/").pop() ?? n.label, !n.collapsed));
   if (n.kind === "file") {
     r.appendChild(fileIconEl(n.label));
@@ -334,11 +546,20 @@ function buildRow(n: RowNode): HTMLElement {
   }
   const name = el("span", "name", n.label);
   r.appendChild(name);
-  if (n.count !== undefined) r.appendChild(el("span", "count", `${n.count} file${n.count === 1 ? "" : "s"}`));
+  if (n.count !== undefined) r.appendChild(el("span", "count", plural(n.count, "file")));
   if (n.dim) {
     const d = el("span", "dim", n.dim);
     d.title = n.dim;
     r.appendChild(d);
+  } else r.appendChild(el("span", "tool-spacer"));
+  // 悬停出现的回滚按钮（冲突的文件不能回滚）
+  const statusOf = (f: FileRef): string | undefined => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.status;
+  const rollable = n.files.filter((f) => statusOf(f) !== "U");
+  if (rollable.length) {
+    const allNew = rollable.every((f) => statusOf(f) === "?");
+    const facts = el("span", "facts");
+    facts.appendChild(actBtn("rollback", n.kind === "file" ? (allNew ? "Delete…" : "Rollback…") : allNew ? "Delete All…" : "Rollback All…", "rollback-row"));
+    r.appendChild(facts);
   }
   if (n.kind === "file") {
     const st = n.row!.status;
@@ -350,7 +571,7 @@ function buildRow(n: RowNode): HTMLElement {
 function checkedCount(): { checked: number; total: number } {
   let checked = 0;
   let total = 0;
-  for (const r of snap.repos) {
+  for (const r of focusedRepos()) {
     total += r.changes.length;
     checked += r.changes.filter((c) => c.checked).length;
   }
@@ -360,24 +581,63 @@ function checkedCount(): { checked: number; total: number } {
 /** 提交按钮、提示行的状态 */
 function refreshState(): void {
   const { checked, total } = checkedCount();
-  const hasRepo = snap.repos.length > 0;
+  const repos = focusedRepos();
+  const withChanges = repos.filter((r) => r.changes.length).length;
+  const several = withChanges > 1;
+  const hasRepo = repos.length > 0;
   if (!hasRepo) info.textContent = "";
   else if (snap.busy) info.textContent = "Working…";
   else if (total === 0) info.textContent = amendChk.checked ? "No changes: amend will only edit the message" : "";
-  else info.textContent = `${checked} of ${total} file${total === 1 ? "" : "s"} checked`;
+  else info.textContent = `${checked} of ${plural(total, "file")} checked${several ? " · one commit in each project" : ""}`;
   const canCommit = hasRepo && !snap.busy && msg.value.trim() !== "" && (checked > 0 || amendChk.checked);
   commitBtn.disabled = !canCommit;
   pushBtn.disabled = !canCommit;
   commitBtn.textContent = amendChk.checked ? "Amend Commit" : "Commit";
-  pushBtn.textContent = amendChk.checked ? "Amend and Push…" : "Commit and Push…";
+  pushBtn.textContent = amendChk.checked ? "Amend and Push" : "Commit and Push";
+  msg.placeholder = several ? `Commit message (used for all ${withChanges} projects)` : "Commit Message";
   msg.disabled = snap.busy;
 }
 
 // ================================================================ 交互
 
+/** 切换聚焦的项目；提交信息草稿跟着项目走 */
+function setFocus(roots: string[]): void {
+  if (!isMulti()) return;
+  saveDraft();
+  persist.focus = roots;
+  msg.value = persist.drafts[draftKey()] ?? "";
+  if (amendChk.checked) {
+    amendChk.checked = false;
+    persist.amend = false;
+    persist.filled = "";
+  }
+  selected.clear();
+  save();
+  render();
+  changesEl.scrollTop = 0;
+  if (roots.length) changesEl.focus({ preventScroll: true });
+}
+
+function clickHead(root: string, toggleMode: boolean): void {
+  if (!isMulti()) return;
+  const cur = focusRoots();
+  if (toggleMode) {
+    const next = cur.includes(root) ? cur.filter((r) => r !== root) : [...cur, root];
+    const order = snap.repos.map((r) => r.root);
+    setFocus(next.sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+  } else setFocus(cur.length === 1 && cur[0] === root ? [] : [root]);
+}
+
 function setAllCollapsed(on: boolean): void {
   // 平铺时可折叠的是分组；按目录分组时折叠目录，分组保持展开才看得到东西
-  persist.collapsed = on ? nodes.filter((n) => (persist.group === "flat" ? n.kind === "group" : n.kind === "dir")).map((n) => n.key) : [];
+  const set = new Set(persist.collapsed);
+  if (on) {
+    for (const n of nodes) if (persist.group === "flat" ? n.kind === "group" : n.kind === "dir") set.add(n.key);
+  } else {
+    const roots = focusRoots();
+    for (const k of [...set]) if (roots.some((r) => k.includes(`:${r}:`))) set.delete(k);
+  }
+  persist.collapsed = [...set];
   save();
   render();
 }
@@ -430,10 +690,11 @@ function selectedFiles(): FileRef[] {
     .map((n) => ({ root: n.root!, path: n.row!.path }));
 }
 
+/** 工具栏的回滚：选中的文件；没选中时回滚勾选的文件（只在聚焦的项目里） */
 function rollback(): void {
   let items = selectedFiles();
   if (!items.length) {
-    items = snap.repos.flatMap((r) => r.changes.filter((c) => c.checked).map((c) => ({ root: r.root, path: c.path })));
+    items = focusedRepos().flatMap((r) => r.changes.filter((c) => c.checked).map((c) => ({ root: r.root, path: c.path })));
   }
   if (!items.length) return;
   send({ type: "rollback", items });
@@ -445,12 +706,72 @@ function clickFile(n: RowNode, mode: "single" | "range" | "toggle"): void {
   if (diffOpen && mode === "single" && n.row) send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
 }
 
+/** 分支名上的菜单：先向宿主要分支列表，回来了再弹 */
+let branchAnchor: { root: string; el: HTMLElement } | null = null;
+
+function openBranchMenu(root: string, current: string | null, local: string[], remote: string[]): void {
+  const anchor = branchAnchor?.root === root && branchAnchor.el.isConnected ? branchAnchor.el : blocks.get(root)?.head.querySelector<HTMLElement>(".branch");
+  branchAnchor = null;
+  if (!anchor) return;
+  const items: MenuItem[] = [{ value: "new", label: "New Branch…" }];
+  for (const b of local) items.push({ value: `l:${b}`, label: b, group: "Local Branches" });
+  for (const b of remote) items.push({ value: `r:${b}`, label: b, group: "Remote Branches" });
+  new PopupMenu({
+    anchor,
+    items,
+    selected: current ? `l:${current}` : undefined,
+    searchable: items.length > 10,
+    minWidth: 240,
+    onPick: (v) => {
+      if (v === "new") send({ type: "repoAction", root, action: "newBranch" });
+      else if (v !== `l:${current}`) send({ type: "checkout", root, branch: v.slice(2), remote: v.startsWith("r:") });
+    },
+  }).open();
+}
+
+const REPO_MENU: MenuItem[] = [
+  { value: "update", label: "Update", hint: "pull" },
+  { value: "push", label: "Push…" },
+  { value: "fetch", label: "Fetch" },
+  { value: "newBranch", label: "New Branch…", separator: true },
+  { value: "log", label: "Show in Git Log" },
+  { value: "terminal", label: "Open in Terminal" },
+];
+
+function repoAct(root: string, act: string, anchor: HTMLElement): void {
+  if (act === "more") new PopupMenu({ anchor, items: REPO_MENU, minWidth: 190, onPick: (v) => send({ type: "repoAction", root, action: v as RepoAction }) }).open();
+  else send({ type: "repoAction", root, action: act as RepoAction });
+}
+
 changesEl.addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
+  // 项目行、操作条
+  const head = t.closest<HTMLElement>(".rhead");
+  const block = t.closest<HTMLElement>(".repo");
+  const actEl = t.closest<HTMLElement>("[data-act]");
+  if (actEl && block && actEl.dataset.act !== "rollback-row") {
+    repoAct(block.dataset.root!, actEl.dataset.act!, actEl);
+    return;
+  }
+  if (head) {
+    const br = t.closest<HTMLElement>("[data-branch]");
+    if (br) {
+      branchAnchor = { root: head.dataset.root!, el: br };
+      send({ type: "listBranches", root: head.dataset.root! });
+      return;
+    }
+    clickHead(head.dataset.root!, e.metaKey || e.ctrlKey);
+    return;
+  }
+  // 改动行
   const row = t.closest<HTMLElement>(".row");
   if (!row || row.classList.contains("more")) return;
   const n = nodeByKey(row.dataset.key!);
   if (!n) return;
+  if (actEl?.dataset.act === "rollback-row") {
+    send({ type: "rollback", items: n.files });
+    return;
+  }
   if (t.closest("[data-cb]")) {
     if (n.files.length) setChecked(n.files, n.checked !== 1);
     return;
@@ -464,7 +785,7 @@ changesEl.addEventListener("click", (e) => {
 
 changesEl.addEventListener("dblclick", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>(".row.file");
-  if (!row || (e.target as HTMLElement).closest("[data-cb]")) return;
+  if (!row || (e.target as HTMLElement).closest("[data-cb], [data-act]")) return;
   const n = nodeByKey(row.dataset.key!);
   if (n?.row) send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
 });
@@ -478,6 +799,13 @@ function menuAt(x: number, y: number, items: MenuItem[], onPick: (v: string) => 
 }
 
 changesEl.addEventListener("contextmenu", (e) => {
+  const head = (e.target as HTMLElement).closest<HTMLElement>(".rhead");
+  if (head) {
+    e.preventDefault();
+    const root = head.dataset.root!;
+    menuAt(e.clientX, e.clientY, REPO_MENU, (v) => send({ type: "repoAction", root, action: v as RepoAction }));
+    return;
+  }
   const row = (e.target as HTMLElement).closest<HTMLElement>(".row.file");
   if (!row) return;
   e.preventDefault();
@@ -494,8 +822,10 @@ changesEl.addEventListener("contextmenu", (e) => {
   }
   items.push({ value: "check", label: sel.length > 1 ? `Check ${sel.length} Files` : "Check" });
   items.push({ value: "uncheck", label: sel.length > 1 ? `Uncheck ${sel.length} Files` : "Uncheck" });
-  if (sel.some((f) => nodeByKey(keyOf(f.root, f.path))?.row?.status !== "?" && nodeByKey(keyOf(f.root, f.path))?.row?.status !== "U")) {
-    items.push({ value: "rollback", label: sel.length > 1 ? `Rollback ${sel.length} Files…` : "Rollback…" });
+  const statuses = sel.map((f) => nodeByKey(keyOf(f.root, f.path))?.row?.status);
+  if (statuses.some((s) => s !== "U")) {
+    const allNew = statuses.every((s) => s === "?");
+    items.push({ value: "rollback", label: `${allNew ? "Delete" : "Rollback"}${sel.length > 1 ? ` ${sel.length} Files` : ""}…` });
   }
   menuAt(e.clientX, e.clientY, items, (v) => {
     if (v === "diff") send({ type: "openDiff", item: sel[0] });
@@ -508,6 +838,11 @@ changesEl.addEventListener("contextmenu", (e) => {
 });
 
 changesEl.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && isMulti() && focusRoots().length) {
+    e.preventDefault();
+    setFocus([]);
+    return;
+  }
   const files = fileNodes();
   if (!files.length) return;
   const cur = files.findIndex((n) => selected.has(n.key) && n.key === anchorKey);
@@ -524,7 +859,7 @@ changesEl.addEventListener("keydown", (e) => {
   } else if (e.key === " " && selected.size) {
     e.preventDefault();
     const sel = selectedFiles();
-    const allOn = sel.every((f) => snap.repos.find((r) => r.root === f.root)?.changes.find((c) => c.path === f.path)?.checked);
+    const allOn = sel.every((f) => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.checked);
     setChecked(sel, !allOn);
   }
 });
@@ -537,7 +872,7 @@ splitter.addEventListener("mousedown", (e) => {
   splitter.classList.add("active");
   document.body.style.cursor = "row-resize";
   const move = (ev: MouseEvent): void => {
-    persist.msgHeight = Math.round(Math.min(Math.max(110, startH - (ev.clientY - startY)), Math.max(150, app.clientHeight - 140)));
+    persist.msgHeight = Math.round(Math.min(Math.max(110, startH - (ev.clientY - startY)), Math.max(150, app.clientHeight - 160)));
     applyLayout();
   };
   const up = (): void => {
@@ -555,12 +890,17 @@ splitter.addEventListener("mousedown", (e) => {
 
 function commit(push: boolean): void {
   if (commitBtn.disabled) return;
-  send({ type: "commit", message: msg.value, amend: amendChk.checked, push });
+  send({ type: "commit", message: msg.value, amend: amendChk.checked, push, roots: focusRoots() });
+}
+
+function saveDraft(): void {
+  if (msg.value) persist.drafts[draftKey()] = msg.value;
+  else delete persist.drafts[draftKey()];
+  save();
 }
 
 msg.addEventListener("input", () => {
-  persist.message = msg.value;
-  save();
+  saveDraft();
   refreshState();
 });
 msg.addEventListener("keydown", (e) => {
@@ -571,14 +911,11 @@ msg.addEventListener("keydown", (e) => {
 });
 amendChk.addEventListener("change", () => {
   persist.amend = amendChk.checked;
-  if (!amendChk.checked && persist.filled && msg.value === persist.filled) {
-    msg.value = "";
-    persist.message = "";
-  }
+  if (!amendChk.checked && persist.filled && msg.value === persist.filled) msg.value = "";
   persist.filled = "";
-  save();
+  saveDraft();
   refreshState();
-  send({ type: "amendToggled", on: amendChk.checked, message: msg.value });
+  send({ type: "amendToggled", on: amendChk.checked, message: msg.value, roots: focusRoots() });
 });
 commitBtn.addEventListener("click", () => commit(false));
 pushBtn.addEventListener("click", () => commit(true));
@@ -586,20 +923,28 @@ historyBtn.addEventListener("click", () => send({ type: "openLog" }));
 
 function setMessage(text: string): void {
   msg.value = text;
-  persist.message = text;
-  save();
+  saveDraft();
   refreshState();
   msg.focus();
 }
 
 // ================================================================ 消息
 
+let firstSnapshot = true;
+
 window.addEventListener("message", (ev: MessageEvent<CommitToWebview>) => {
   const m = ev.data;
   switch (m.type) {
     case "snapshot":
       snap = m.snapshot;
-      render();
+      if (firstSnapshot) {
+        // 第一次拿到项目列表：草稿按聚焦的项目重新对上；重开窗口时不播展开 / 收起的动画
+        firstSnapshot = false;
+        app.classList.add("no-anim");
+        msg.value = persist.drafts[draftKey()] ?? "";
+        render();
+        requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove("no-anim")));
+      } else render();
       break;
     case "setMessage":
       if (!msg.value.trim() && amendChk.checked) {
@@ -611,10 +956,9 @@ window.addEventListener("message", (ev: MessageEvent<CommitToWebview>) => {
     case "committed":
       msg.value = "";
       amendChk.checked = false;
-      persist.message = "";
       persist.amend = false;
       persist.filled = "";
-      save();
+      saveDraft();
       refreshState();
       break;
     case "focus":
@@ -622,6 +966,9 @@ window.addEventListener("message", (ev: MessageEvent<CommitToWebview>) => {
       break;
     case "diffOpen":
       diffOpen = m.open;
+      break;
+    case "branches":
+      openBranchMenu(m.root, m.current, m.local, m.remote);
       break;
     case "update":
       updateBtn.hidden = !m.info;
@@ -647,9 +994,17 @@ function report(): unknown {
     return `${box}${parts.join(" ")}`.trim();
   };
   const style = (r: Element | null, prop: string): string => (r ? getComputedStyle(r)[prop as "color"] : "");
-  const firstFile = changesEl.querySelector(".row.file .name");
+  const firstFile = changesEl.querySelector(".repo.cur .row.file .name");
+  const heads = [...changesEl.querySelectorAll<HTMLElement>(".rhead")];
   return {
-    rows: [...changesEl.querySelectorAll<HTMLElement>(".row")].map(text),
+    rows: [...changesEl.querySelectorAll<HTMLElement>(".repo.cur .rbody .row")].map(text),
+    // 项目行：名字 分支 徽标
+    heads: heads.map((h) => [h.querySelector(".pname")?.textContent, h.querySelector(".bn")?.textContent, ...[...h.querySelectorAll(".badges .pill")].map((p) => p.textContent)].join(" ")),
+    headColors: Object.fromEntries(heads.map((h) => [h.querySelector(".pname")?.textContent, style(h.querySelector(".pname"), "color")])),
+    focus: focusRoots(),
+    mode: app.classList.contains("overview") ? "overview" : app.classList.contains("focus") ? "focus" : "single",
+    target: [...target.querySelectorAll(".t")].map((t) => t.textContent),
+    msgVisible: !app.classList.contains("overview") && !app.classList.contains("clean"),
     selected: [...changesEl.querySelectorAll<HTMLElement>(".row.selected")].map(text),
     group: persist.group,
     diffOpen,
@@ -667,12 +1022,38 @@ function report(): unknown {
     fileIcons: [...changesEl.querySelectorAll<HTMLElement>(".row.file .fi")].map((e) => e.dataset.icon ?? ""),
     folderIcons: [...changesEl.querySelectorAll<HTMLElement>(".row.dir .fi")].map((e) => e.dataset.icon ?? ""),
     height: { list: changesEl.clientHeight, message: msgPane.clientHeight },
+    menu: menuState(),
   };
 }
 
 async function runTest(action: string, arg: unknown): Promise<void> {
   await new Promise((r) => setTimeout(r, 30));
   switch (action) {
+    case "focus":
+      // arg：项目路径（或路径数组）；空数组回到总览
+      setFocus(Array.isArray(arg) ? (arg as string[]) : [arg as string]);
+      break;
+    case "repoAct": {
+      // 项目行上的按钮 / 徽标（update、push、fetch……）
+      const a = arg as { root: string; act: string };
+      const head = blocks.get(a.root)?.head;
+      if (head) repoAct(a.root, a.act, head);
+      break;
+    }
+    case "updateAll":
+      updateAllBtn.click();
+      break;
+    case "clickBranch":
+      blocks.get(arg as string)?.head.querySelector<HTMLElement>(".branch")?.click();
+      break;
+    case "pickMenu":
+      clickMenuItem(arg as string);
+      break;
+    case "clickHead": {
+      const a = arg as { root: string; toggle?: boolean };
+      clickHead(a.root, !!a.toggle);
+      break;
+    }
     case "toggle": {
       // 勾选 / 取消某个文件或某一行（按显示文字里的文件名或分组名匹配）
       const n = nodes.find((x) => (x.kind === "file" ? x.row?.path === arg : x.label === arg));

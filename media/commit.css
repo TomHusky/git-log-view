@@ -12,6 +12,10 @@
   --c-untracked: #e88e89;
   --c-deleted: #6e737a;
   --c-conflict: #f75464;
+  /* 项目行：落后远程（该拉了）琥珀色，领先（该推了）和新增同一个绿 */
+  --c-behind: #e2c08d;
+  --c-ahead: #73bd79;
+  --anim: 0.26s;
 
   /* 勾选框：IDEA 深色主题取样 */
   --cb-fill: #3474f4;
@@ -26,6 +30,8 @@ body.vscode-light {
   --c-untracked: #c9504a;
   --c-deleted: #8a8f98;
   --c-conflict: #c93a3a;
+  --c-behind: #9a6a12;
+  --c-ahead: #2f7d32;
   --cb-border: #a5a9b3;
   --cb-bg: #ffffff;
 }
@@ -474,12 +480,15 @@ body.vscode-light .fi svg {
 
 .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   flex: none;
 }
 
+/* 两个按钮平分一整行，但每个至少有文字那么宽，侧边栏太窄时换行，文字永远不截断 */
 .buttons button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: max-content;
   height: 28px;
   padding: 0 10px;
   font: inherit;
@@ -510,4 +519,475 @@ body.vscode-light .fi svg {
 .buttons button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* ------------------------------------------------------------ 多个项目：总览 / 聚焦 */
+
+/* 收起 / 展开都用 grid 行高 0fr ↔ 1fr 做动画，里面包一层 .fold 负责裁切 */
+.fold {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.no-anim,
+.no-anim * {
+  transition: none !important;
+}
+
+.changes {
+  padding-top: 2px;
+}
+
+/* 聚焦时顶上的「‹ All projects」 */
+.crumb {
+  display: grid;
+  grid-template-rows: 0fr;
+  flex: none;
+  transition: grid-template-rows var(--anim) ease;
+}
+
+#app.focus .crumb {
+  grid-template-rows: 1fr;
+}
+
+.crumb-in {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 8px 0 2px;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: var(--hover);
+}
+
+.back .icon {
+  transform: rotate(180deg);
+}
+
+.crumb-info {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+/* 项目块：总览时一行，聚焦时展开改动；聚焦时别的项目收起淡出 */
+.repo {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--anim) ease,
+    opacity calc(var(--anim) * 0.8) ease;
+}
+
+#app.focus .repo:not(.cur) {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.rhead {
+  height: 28px;
+  gap: 6px;
+  padding-left: 6px;
+}
+
+#app.multi .rhead {
+  cursor: pointer;
+}
+
+#app:not(.multi) .rhead .twisty {
+  display: none;
+}
+
+.rhead .twisty .icon {
+  transition: transform var(--anim);
+}
+
+.repo.cur .rhead .twisty .icon {
+  transform: rotate(90deg);
+}
+
+#app.focus .repo.cur .rhead {
+  background: color-mix(in srgb, var(--vscode-focusBorder) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+}
+
+.ricon {
+  color: var(--vscode-icon-foreground, var(--muted));
+}
+
+.pname {
+  flex: 0 0 auto;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 有改动的项目：名字和图标变色、加粗（蓝 = 有修改，粉 = 只有新文件，红 = 有冲突） */
+.rs-M .pname,
+.rs-U .pname,
+.rs-C .pname {
+  font-weight: 600;
+}
+
+.rs-M .pname,
+.rs-M .rhead .ricon {
+  color: var(--c-modified);
+}
+
+.rs-U .pname,
+.rs-U .rhead .ricon {
+  color: var(--c-untracked);
+}
+
+.rs-C .pname,
+.rs-C .rhead .ricon {
+  color: var(--c-conflict);
+}
+
+/* 分支名：点了切分支，悬停才出现 ▾ */
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.92em;
+  cursor: pointer;
+}
+
+.branch .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.branch .bn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.branch .caret {
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+}
+
+.branch:hover {
+  color: var(--vscode-foreground);
+  background: var(--hover);
+}
+
+.branch:hover .caret {
+  opacity: 1;
+}
+
+/* 右边的徽标：改动数、↓落后（点了拉取）、↑领先（点了推送）；悬停整行时换成操作按钮 */
+.badges,
+.acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.acts {
+  display: none;
+  gap: 1px;
+}
+
+.rhead:hover .badges {
+  display: none;
+}
+
+.rhead:hover .acts {
+  display: inline-flex;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pill[data-act] {
+  cursor: pointer;
+}
+
+.pill[data-act]:hover {
+  filter: brightness(1.25);
+}
+
+.pill.chg {
+  color: var(--c-modified);
+  background: color-mix(in srgb, var(--c-modified) 17%, transparent);
+}
+
+.rs-U .pill.chg {
+  color: var(--c-untracked);
+  background: color-mix(in srgb, var(--c-untracked) 17%, transparent);
+}
+
+.rs-C .pill.chg {
+  color: var(--c-conflict);
+  background: color-mix(in srgb, var(--c-conflict) 17%, transparent);
+}
+
+.pill.down {
+  color: var(--c-behind);
+  background: color-mix(in srgb, var(--c-behind) 16%, transparent);
+}
+
+.pill.up {
+  color: var(--c-ahead);
+  background: color-mix(in srgb, var(--c-ahead) 17%, transparent);
+}
+
+.pill.err {
+  color: #fff;
+  background: var(--c-conflict);
+}
+
+.act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  cursor: pointer;
+}
+
+.act:hover {
+  background: var(--hover);
+}
+
+.act .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.spin {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--vscode-foreground) 25%, transparent);
+  border-top-color: var(--c-modified);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 聚焦项目的内容 */
+.rbody {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--anim) ease;
+}
+
+.repo.cur .rbody {
+  grid-template-rows: 1fr;
+}
+
+.abar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px 4px 28px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  color: var(--vscode-foreground);
+  background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.92em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: color-mix(in srgb, var(--vscode-foreground) 13%, transparent);
+}
+
+.chip .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.chip .n {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip.down .n {
+  color: var(--c-behind);
+}
+
+.chip.up .n {
+  color: var(--c-ahead);
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 10px 32px;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.note.clean .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--c-added);
+}
+
+.note.error {
+  color: var(--c-conflict);
+  white-space: pre-wrap;
+}
+
+/* 文件 / 分组行悬停时右边的回滚按钮 */
+.facts {
+  display: none;
+  flex: none;
+}
+
+.row:hover .facts {
+  display: inline-flex;
+}
+
+/* 总览时底部的提示（代替提交框） */
+.idle {
+  display: none;
+  flex: none;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+.idle b {
+  color: var(--vscode-foreground);
+  font-weight: 600;
+}
+
+#app.overview .idle {
+  display: block;
+}
+
+/* 提交区：总览时、聚焦的项目都没有改动时收起来 */
+.msg-wrap {
+  display: grid;
+  grid-template-rows: 1fr;
+  flex: none;
+  transition: grid-template-rows var(--anim) ease;
+}
+
+#app.overview .msg-wrap,
+#app.clean .msg-wrap {
+  grid-template-rows: 0fr;
+}
+
+/* 提交框顶上的「COMMIT TO」 */
+.target {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+
+.target:empty {
+  display: none;
+}
+
+.target .lbl {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.target .t {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 20px;
+}
+
+.target .tname {
+  flex: 0 0 auto;
+  max-width: 55%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.target .tbr {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.target .tbr .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.target .tbr span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.target .tcount {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.92em;
 }

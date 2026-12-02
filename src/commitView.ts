@@ -1,15 +1,32 @@
-// 左侧「提交」视图（参考 IDEA 的 Commit 工具窗口）：一个自绘的 webview，上面是未提交的改动列表（勾选要提交的文件），
-// 下面是提交信息框和提交 / 提交并推送按钮。这里是宿主端：把改动快照发给界面，处理勾选、看差异、回滚、提交、推送。
-// 多个仓库都有勾选时，每个仓库用同一条信息各提交一次（和 IDEA 一样）。
+// 左侧「提交」视图（参考 IDEA 的 Commit 工具窗口）：一个自绘的 webview。
+// 多个项目时先是总览（每个项目一行：分支、领先 / 落后、改动数，能直接拉取 / 推送 / 切分支），
+// 点一个项目聚焦它：其它项目收起，下面出现它的改动和提交信息框。
+// 这里是宿主端：把快照发给界面，处理勾选、看差异、回滚、提交、推送、拉取、切分支。
+// 同时聚焦几个项目时，每个项目用同一条信息各提交一次。
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { openWorkingDiff, workingDiffOpen, type ChangesModel } from "./changes";
-import { commitChanges, GitError, lastCommitMessage, pushBranch, pushTarget, rollbackChanges } from "./git";
+import {
+  checkBranchName,
+  checkoutBranch,
+  checkoutRemoteBranch,
+  commitChanges,
+  createBranch,
+  fetchAll,
+  getHead,
+  lastCommitMessage,
+  listBranches,
+  pullCurrent,
+  pushBranch,
+  rollbackChanges,
+  type PullResult,
+} from "./git";
+import { confirmPush, explainPush, explainUpdate, reportGitError, runGitTask } from "./gitTask";
 import type { RepoManager } from "./repos";
 import type { Updater } from "./updater";
-import type { CommitSnapshot, CommitToHost, CommitToWebview, FileRef, WorkingChange } from "./shared/protocol";
+import type { CommitSnapshot, CommitToHost, CommitToWebview, FileRef, RepoAction, WorkingChange } from "./shared/protocol";
 
 export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   static readonly viewId = "gitLogView.commit";
@@ -17,6 +34,8 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   private view: vscode.WebviewView | undefined;
   private ready = false;
   private busy = false;
+  /** 正在拉取 / 推送 / fetch 的项目 */
+  private readonly busyRoots = new Set<string>();
   private pending: CommitToWebview[] = [];
   private testWaiter: ((report: unknown) => void) | undefined;
   private readonly disposables: vscode.Disposable[] = [];
@@ -26,8 +45,8 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     private readonly model: ChangesModel,
     private readonly repos: RepoManager,
     private readonly log: vscode.OutputChannel,
-    /** Git Log 里当前显示的仓库 */
-    private readonly currentRoot: () => string | null,
+    /** 打开 Git Log 面板并切到这个仓库 */
+    private readonly showInLog: (root: string) => Promise<void>,
     private readonly updater: Updater,
   ) {
     this.disposables.push(
@@ -90,6 +109,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         root: r.root,
         label: r.label,
         branch: r.branch,
+        upstream: r.upstream,
+        ahead: r.ahead,
+        behind: r.behind,
+        busy: this.busyRoots.has(r.root),
         error: r.error,
         changes: r.changes.map((c) => ({ ...c, checked: this.model.isChecked(r.root, c) })),
       })),
@@ -163,7 +186,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       case "amendToggled": {
         // 勾上「修订」且信息框是空的：填入上次提交的信息（IDEA 的做法）
         if (!m.on || m.message.trim()) return;
-        const root = this.amendRoot();
+        const root = this.amendRoot(m.roots);
         if (root) this.post({ type: "setMessage", message: await lastCommitMessage(root) });
         break;
       }
@@ -175,8 +198,35 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         await vscode.commands.executeCommand("gitLogView.open");
         break;
       case "commit":
-        await this.commit(m.message, m.amend, m.push);
+        await this.commit(m.message, m.amend, m.push, m.roots);
         break;
+      case "repoAction":
+        await this.repoAction(m.root, m.action);
+        break;
+      case "allAction":
+        await (m.action === "update" ? this.updateAll() : this.fetchAllRepos());
+        break;
+      case "listBranches": {
+        try {
+          const [{ local, remote }, head] = await Promise.all([listBranches(m.root), getHead(m.root)]);
+          this.post({ type: "branches", root: m.root, current: head.branch, local, remote });
+        } catch (e) {
+          reportGitError(this.log, "Cannot list branches", e);
+        }
+        break;
+      }
+      case "checkout": {
+        const name = m.remote ? m.branch.slice(m.branch.indexOf("/") + 1) : m.branch;
+        await this.withBusy(m.root, () =>
+          runGitTask(this.log, {
+            title: `Checkout ${m.branch}`,
+            root: m.root,
+            fn: async () => void (m.remote ? await checkoutRemoteBranch(m.root, m.branch) : await checkoutBranch(m.root, m.branch)),
+            done: m.remote ? `Checked out ${name} (tracking ${m.branch})` : `Checked out ${m.branch}`,
+          }),
+        );
+        break;
+      }
       case "testReport":
         this.testWaiter?.(m.report);
         this.testWaiter = undefined;
@@ -188,45 +238,179 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     return this.model.repo(ref.root)?.changes.find((c) => c.path === ref.path);
   }
 
-  /** 修订哪个仓库：勾选了文件的那个；没勾文件时只有一个仓库就是它，否则用 Git Log 里正在看的仓库 */
-  private amendRoot(): string | undefined {
-    const checked = [...this.model.checked().keys()];
+  private label(root: string): string {
+    return this.repos.list().find((r) => r.root === root)?.label ?? path.basename(root);
+  }
+
+  /** 修订哪个项目：聚焦的项目里勾选了文件的那个；没勾文件时聚焦的只有一个就是它 */
+  private amendRoot(roots?: readonly string[]): string | undefined {
+    const scope = roots?.length ? roots : this.model.list().map((r) => r.root);
+    const checked = [...this.model.checked(scope).keys()];
     if (checked.length === 1) return checked[0];
     if (checked.length > 1) return undefined;
-    const all = this.model.list();
-    if (all.length === 1) return all[0].root;
-    const cur = this.currentRoot();
-    return cur && all.some((r) => r.root === cur) ? cur : undefined;
+    return scope.length === 1 ? scope[0] : undefined;
+  }
+
+  // ------------------------------------------------------------ 项目行上的操作
+
+  /** 操作期间这个项目行显示转圈，结束后刷新（分支、领先 / 落后数可能变了） */
+  private async withBusy<T>(root: string, fn: () => Promise<T>): Promise<T> {
+    this.busyRoots.add(root);
+    this.pushSnapshot();
+    try {
+      return await fn();
+    } finally {
+      this.busyRoots.delete(root);
+      await this.model.refresh();
+      this.pushSnapshot();
+    }
+  }
+
+  private async repoAction(root: string, action: RepoAction): Promise<void> {
+    const label = this.label(root);
+    switch (action) {
+      case "update": {
+        let result: PullResult | undefined;
+        const branch = (await getHead(root)).branch ?? "HEAD";
+        const ok = await this.withBusy(root, () =>
+          runGitTask(this.log, { title: `Update ${label}`, root, fn: async () => void (result = await pullCurrent(root)), progress: true, explain: explainUpdate(branch) }),
+        );
+        if (!ok || !result) return;
+        if (result.status === "skipped") void vscode.window.showWarningMessage(`${label}: ${result.reason}, nothing to update`);
+        else vscode.window.setStatusBarMessage(`$(check) ${label}: ${result.status === "updated" ? `${result.commits} new commit${result.commits === 1 ? "" : "s"}` : "already up to date"}`, 5000);
+        return;
+      }
+      case "push":
+        await this.push(root, false);
+        return;
+      case "fetch":
+        await this.withBusy(root, () => runGitTask(this.log, { title: `Fetch ${label}`, root, fn: () => fetchAll(root), done: `Fetched ${label}`, progress: true }));
+        return;
+      case "newBranch": {
+        const name = await vscode.window.showInputBox({
+          title: `New Branch in ${label}`,
+          prompt: "Created from the current HEAD and checked out; uncommitted changes stay in the working tree",
+          validateInput: (v) => checkBranchName(root, v.trim()),
+        });
+        if (!name?.trim()) return;
+        await this.withBusy(root, () =>
+          runGitTask(this.log, { title: `Create branch ${name.trim()}`, root, fn: () => createBranch(root, name.trim(), "HEAD"), done: `Created and checked out ${name.trim()}` }),
+        );
+        return;
+      }
+      case "log":
+        await this.showInLog(root);
+        return;
+      case "terminal":
+        vscode.window.createTerminal({ name: label, cwd: root }).show();
+        return;
+    }
+  }
+
+  /** 工具栏「全部更新」：每个有上游的项目 pull --ff-only，最后汇总一条 */
+  private async updateAll(): Promise<void> {
+    const repos = this.model.list().filter((r) => !r.error);
+    if (!repos.length) return;
+    const updated: string[] = [];
+    const failed: string[] = [];
+    let upToDate = 0;
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Updating ${repos.length} project${repos.length === 1 ? "" : "s"}…` }, () =>
+      Promise.all(
+        repos.map((r) =>
+          this.withBusy(r.root, async () => {
+            try {
+              this.log.appendLine(`[update all] ${r.root}`);
+              const res = await pullCurrent(r.root);
+              if (res.status === "updated") updated.push(`${r.label} (${res.commits})`);
+              else upToDate++;
+            } catch (e) {
+              const msg = e instanceof Error ? e.message : String(e);
+              this.log.appendLine(`[error] update ${r.root}\n${msg}`);
+              failed.push(`${r.label}: ${explainUpdate(r.branch ?? "HEAD")(e) ?? msg.split("\n").find((l) => l.trim()) ?? msg}`);
+            }
+          }),
+        ),
+      ),
+    );
+    const summary = [updated.length ? `Updated ${updated.join(", ")}` : "", upToDate ? `${upToDate} already up to date` : ""].filter(Boolean).join(". ");
+    if (failed.length) {
+      void vscode.window.showErrorMessage(`${summary ? `${summary}. ` : ""}${failed.length} failed — ${failed.join("; ")}`, "Show Output").then((pick) => {
+        if (pick) this.log.show(true);
+      });
+    } else void vscode.window.showInformationMessage(summary || "Nothing to update");
+  }
+
+  private async fetchAllRepos(): Promise<void> {
+    const repos = this.model.list().filter((r) => !r.error);
+    const failed: string[] = [];
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Fetching ${repos.length} project${repos.length === 1 ? "" : "s"}…` }, () =>
+      Promise.all(
+        repos.map((r) =>
+          this.withBusy(r.root, async () => {
+            try {
+              await fetchAll(r.root);
+            } catch (e) {
+              this.log.appendLine(`[error] fetch ${r.root}\n${e instanceof Error ? e.message : String(e)}`);
+              failed.push(r.label);
+            }
+          }),
+        ),
+      ),
+    );
+    if (failed.length) {
+      void vscode.window.showErrorMessage(`Fetch failed in ${failed.join(", ")}`, "Show Output").then((pick) => {
+        if (pick) this.log.show(true);
+      });
+    } else vscode.window.setStatusBarMessage(`$(check) Fetched ${repos.length} project${repos.length === 1 ? "" : "s"}`, 5000);
   }
 
   // ------------------------------------------------------------ 回滚
 
-  /** 未跟踪和冲突的文件不处理；先弹窗确认。 */
+  /** 已跟踪的改动恢复成 HEAD；未跟踪的文件移到废纸篓；冲突的文件不处理。先弹窗确认。 */
   private async rollback(items: FileRef[]): Promise<void> {
     const work = new Map<string, WorkingChange[]>();
-    let count = 0;
+    const untracked: FileRef[] = [];
     let added = 0;
     for (const it of items) {
       const c = this.find(it);
-      if (!c || c.status === "?" || c.status === "U") continue;
+      if (!c || c.status === "U") continue;
+      if (c.status === "?") {
+        untracked.push(it);
+        continue;
+      }
       work.set(it.root, [...(work.get(it.root) ?? []), c]);
-      count++;
       if (c.status === "A" || c.status === "R") added++;
     }
+    const tracked = [...work.values()].flat().length;
+    const count = tracked + untracked.length;
     if (!count) {
-      void vscode.window.showInformationMessage("Nothing to roll back (unversioned and conflicted files cannot be rolled back)");
+      void vscode.window.showInformationMessage("Nothing to roll back (conflicted files cannot be rolled back)");
       return;
     }
-    const names = [...work.values()].flat().map((c) => c.path);
+    const roots = new Set([...work.keys(), ...untracked.map((f) => f.root)]);
+    const names = [...[...work.entries()].flatMap(([root, cs]) => cs.map((c) => ({ root, path: c.path }))), ...untracked].map((f) =>
+      roots.size > 1 ? `${this.label(f.root)}: ${f.path}` : f.path,
+    );
+    const notes = [
+      added ? "Added files become unversioned; they stay on disk." : "",
+      untracked.length ? `${untracked.length} unversioned file${untracked.length === 1 ? " is" : "s are"} moved to the trash.` : "",
+    ].filter(Boolean);
     const detail =
+      (roots.size === 1 ? `Project: ${this.label([...roots][0])}\n\n` : "") +
       (names.length <= 8 ? names.join("\n") : `${names.slice(0, 8).join("\n")}\n…and ${names.length - 8} more`) +
-      (added ? "\n\nAdded files become unversioned; the files stay on disk." : "");
-    const ok = await vscode.window.showWarningMessage(`Roll back changes in ${count} file${count === 1 ? "" : "s"}? Uncommitted changes will be lost.`, { modal: true, detail }, "Rollback");
-    if (ok !== "Rollback") return;
+      (notes.length ? `\n\n${notes.join("\n")}` : "");
+    const what = untracked.length === count ? `Delete ${count} unversioned file${count === 1 ? "" : "s"}?` : `Roll back changes in ${count} file${count === 1 ? "" : "s"}${roots.size > 1 ? ` in ${roots.size} projects` : ""}? Uncommitted changes will be lost.`;
+    const button = untracked.length === count ? "Delete" : "Rollback";
+    const ok = await vscode.window.showWarningMessage(what, { modal: true, detail }, button);
+    if (ok !== button) return;
     try {
       for (const [root, cs] of work) {
         this.log.appendLine(`[rollback] ${root}: ${cs.map((c) => c.path).join(", ")}`);
         await rollbackChanges(root, cs);
+      }
+      for (const f of untracked) {
+        this.log.appendLine(`[rollback] delete ${f.root}/${f.path}`);
+        await vscode.workspace.fs.delete(vscode.Uri.file(path.join(f.root, f.path)), { useTrash: true, recursive: true });
       }
       vscode.window.setStatusBarMessage(`$(discard) Rolled back ${count} file${count === 1 ? "" : "s"}`, 4000);
     } catch (e) {
@@ -239,9 +423,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   // ------------------------------------------------------------ 提交 / 推送
 
   /** e2e 测试也直接调这个 */
-  async commit(message: string, amend: boolean, push: boolean): Promise<boolean> {
+  async commit(message: string, amend: boolean, push: boolean, roots?: string[]): Promise<boolean> {
     if (this.busy) return false;
-    const selected = this.model.checked();
+    const scope = roots?.length ? roots : undefined;
+    const selected = this.model.checked(scope);
     if (!message.trim()) {
       void vscode.window.showWarningMessage("Enter a commit message");
       return false;
@@ -251,9 +436,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         void vscode.window.showWarningMessage("Select the files to commit first");
         return false;
       }
-      const root = this.amendRoot();
+      const root = this.amendRoot(scope);
       if (!root) {
-        void vscode.window.showWarningMessage("Multiple repositories: switch Git Log to the repository to amend, or select files in it");
+        void vscode.window.showWarningMessage("Several projects are selected: select only the project to amend, or check files in it");
         return false;
       }
       selected.set(root, []);
@@ -285,54 +470,24 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   }
 
   private async push(root: string, amended: boolean): Promise<void> {
-    const label = this.repos.list().find((r) => r.root === root)?.label ?? root;
-    const target = await pushTarget(root);
-    if (!target) {
-      void vscode.window.showWarningMessage(`${label}: HEAD is detached, nothing to push`);
-      return;
-    }
-    if (!target.remote) {
-      void vscode.window.showWarningMessage(`${label}: no remote configured, cannot push`);
-      return;
-    }
-    // 推送是发到别人也能看到的地方，先确认目标（IDEA 也会弹推送对话框）
-    const question = target.upstream
-      ? `Push ${target.ahead ?? 0} commit${target.ahead === 1 ? "" : "s"} to ${target.upstream}?`
-      : `Branch ${target.branch} has no upstream. Push to ${target.remote}/${target.branch} and set it as upstream?`;
-    const ok = await vscode.window.showInformationMessage(question, { modal: true, detail: `Repository: ${label}` }, "Push");
-    if (ok !== "Push") return;
-    this.busy = true;
-    this.pushSnapshot();
-    try {
-      await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `Pushing ${target.branch}…` },
-        () => pushBranch(root, target),
-      );
-      this.log.appendLine(`[push] ${root} ${target.branch} done`);
-      vscode.window.setStatusBarMessage(`$(cloud-upload) Pushed ${target.branch}`, 5000);
-    } catch (e) {
-      const rejected = e instanceof GitError && /rejected|non-fast-forward|fetch first/i.test(e.stderr);
-      const hint = rejected
-        ? amended
-          ? "the amended commit was already pushed; force-push it (git push --force-with-lease in a terminal)"
-          : "the remote has commits you don't have; update (git pull) first"
-        : "";
-      this.reportError(`Push failed${hint ? `: ${hint}` : ""}`, e);
-    } finally {
-      this.busy = false;
-      await this.model.refresh();
-      this.pushSnapshot();
-    }
+    const label = this.label(root);
+    const target = await confirmPush(root, undefined, label);
+    if (!target) return;
+    await this.withBusy(root, () =>
+      runGitTask(this.log, {
+        title: `Push ${label}`,
+        root,
+        fn: () => pushBranch(root, target),
+        done: `Pushed ${target.branch}${target.upstream ? ` to ${target.upstream}` : ""}`,
+        progress: true,
+        explain: explainPush(amended),
+      }),
+    );
   }
 
   /** 钩子、推送的输出可能很长：通知里只放第一行，完整内容写到输出面板 */
   private reportError(title: string, e: unknown): void {
-    const msg = e instanceof Error ? e.message : String(e);
-    this.log.appendLine(`[error] ${title}\n${msg}`);
-    const first = msg.split("\n").find((l) => l.trim()) ?? msg;
-    void vscode.window.showErrorMessage(`${title}: ${first}`, "Show Output").then((pick) => {
-      if (pick) this.log.show(true);
-    });
+    reportGitError(this.log, title, e);
   }
 
   private html(webview: vscode.Webview): string {

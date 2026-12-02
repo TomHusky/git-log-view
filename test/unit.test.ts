@@ -19,6 +19,9 @@ import {
   getMultiDetails,
   getRefs,
   getStatus,
+  getUpstreamTrack,
+  listBranches,
+  pullCurrent,
   mergeIntoCurrent,
   git,
   lastCommitMessage,
@@ -622,6 +625,49 @@ test("分支操作：推送（无上游时设上游）/ 更新当前和非当前
 });
 
 // ------------------------------------------------------------------ 检测新版本
+
+test("提交视图的项目行：领先 / 落后数、更新当前分支（拉下几个提交）、没有上游或游离 HEAD 时跳过、分支列表", async () => {
+  const base = tmpDir("glv-pull-");
+  const bare = path.join(base, "remote.git");
+  const a = path.join(base, "a");
+  makeWorkRepo(a);
+  isolateGitConfig(a);
+  await git(base, ["init", "-q", "--bare", "-b", "main", bare]);
+  await git(a, ["remote", "add", "origin", bare]);
+  assert.equal(await getUpstreamTrack(a, "main"), null, "还没有上游");
+  assert.deepEqual(await pullCurrent(a), { status: "skipped", commits: 0, reason: "main has no upstream" });
+  await pushBranch(a, (await pushTarget(a))!);
+  assert.deepEqual(await getUpstreamTrack(a, "main"), { upstream: "origin/main", ahead: 0, behind: 0, gone: false });
+
+  await git(base, ["clone", "-q", bare, "b"]);
+  const b = path.join(base, "b");
+  await git(b, ["config", "user.name", "Bob"]);
+  await git(b, ["config", "user.email", "bob@example.com"]);
+  // 同事推了两个提交；我这边本地也有一个没推的
+  for (const n of [1, 2]) {
+    write(b, `b${n}.txt`, `${n}\n`);
+    await git(b, ["add", "-A"]);
+    await git(b, ["commit", "-qm", `b${n}`]);
+  }
+  await git(b, ["push", "-q"]);
+  write(a, "local.txt", "x\n");
+  await git(a, ["add", "-A"]);
+  await git(a, ["commit", "-qm", "local"]);
+  assert.deepEqual(await getUpstreamTrack(a, "main"), { upstream: "origin/main", ahead: 1, behind: 0, gone: false }, "fetch 之前不知道落后");
+  await fetchAll(a);
+  assert.deepEqual(await getUpstreamTrack(a, "main"), { upstream: "origin/main", ahead: 1, behind: 2, gone: false });
+  // 分叉了：快进不了，报错（界面翻译成「先合并或变基」）
+  await assert.rejects(pullCurrent(a));
+  await git(a, ["reset", "-q", "--hard", "HEAD~1"]);
+  assert.deepEqual(await pullCurrent(a), { status: "updated", commits: 2 });
+  assert.deepEqual(await pullCurrent(a), { status: "upToDate", commits: 0 });
+  assert.deepEqual(await getUpstreamTrack(a, "main"), { upstream: "origin/main", ahead: 0, behind: 0, gone: false });
+
+  await git(a, ["branch", "dev"]);
+  assert.deepEqual(await listBranches(a), { local: ["dev", "main"], remote: ["origin/main"] });
+  await git(a, ["switch", "-q", "--detach", "HEAD"]);
+  assert.deepEqual(await pullCurrent(a), { status: "skipped", commits: 0, reason: "HEAD is detached" });
+});
 
 test("版本比较：只有远程版本严格更新才算有更新，解析不了的不打扰", () => {
   assert.deepEqual(parseVersion("0.6.10"), [0, 6, 10]);

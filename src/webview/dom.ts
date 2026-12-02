@@ -38,7 +38,12 @@ export type IconName =
   | "collapse"
   | "log"
   | "close"
-  | "download";
+  | "download"
+  | "upload"
+  | "branch"
+  | "fetch"
+  | "more"
+  | "caret";
 
 /** 一个圆（用 path 画，这样图标就只有 path 一种元素） */
 const circle = (cx: number, cy: number, r: number): string => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0 ${r} ${r} 0 1 0-${2 * r} 0`;
@@ -60,6 +65,13 @@ const ICONS: Record<IconName, string[]> = {
   // 提交图：两个节点连成一条线，旁边分出去一个
   close: ["M4.5 4.5l7 7", "M11.5 4.5l-7 7"],
   download: ["M8 2.5v7.5", "M4.8 7.2L8 10.4l3.2-3.2", "M3 13h10"],
+  upload: ["M8 13.5V6", "M4.8 8.8L8 5.6l3.2 3.2", "M3 3h10"],
+  // 分支：和「提交图」同一个形状，单独起名是为了用处一目了然
+  branch: [circle(5.1, 3, 1.3), circle(5.1, 13, 1.3), circle(11.1, 6, 1.3), "M5.1 4.3v7.4", "M11.1 7.3c0 2.6-6 1.8-6 4.4"],
+  // fetch：上下两个半圈箭头
+  fetch: ["M2.8 7A5.3 5.3 0 0 1 12.3 4.4", "M12.8 1.8v2.9H9.9", "M13.2 9A5.3 5.3 0 0 1 3.7 11.6", "M3.2 14.2v-2.9h2.9"],
+  more: [circle(3.5, 8, 0.6), circle(8, 8, 0.6), circle(12.5, 8, 0.6)],
+  caret: ["M4.5 6.5L8 10l3.5-3.5"],
   log: [circle(5.1, 3, 1.3), circle(5.1, 13, 1.3), circle(11.1, 6, 1.3), "M5.1 4.3v7.4", "M11.1 7.3c0 2.6-6 1.8-6 4.4"],
 };
 

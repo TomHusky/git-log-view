@@ -19,13 +19,12 @@ import {
   getMultiDetails,
   getRefs,
   getUserName,
-  GitError,
   mergeIntoCurrent,
   pushBranch,
-  pushTarget,
   renameBranch,
   updateBranch,
 } from "./git";
+import { confirmPush, explainPush, explainUpdate, runGitTask } from "./gitTask";
 import { RepoManager } from "./repos";
 import { historyDiffOpen, revUri } from "./revisionFs";
 import { BRANCH_HEAD, type BranchAction, type LogQuery, type Ref, type RepoState, type ToHost, type ToWebview } from "./shared/protocol";
@@ -96,6 +95,15 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
   /** 当前显示的仓库（左侧提交视图修订时用） */
   currentRoot(): string | null {
     return this.root;
+  }
+
+  /** 打开 Git Log 面板并切到这个仓库 */
+  async showRepo(root: string): Promise<void> {
+    await vscode.commands.executeCommand(`${LogViewProvider.viewId}.focus`);
+    if (root !== this.root) {
+      this.root = root;
+      if (this.webviewReady) await this.pushState("switched");
+    }
   }
 
   async refresh(): Promise<void> {
@@ -351,26 +359,12 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         return;
       }
       case "update":
-        await this.runGit(`Update ${name}`, root, () => updateBranch(root, name), `Updated ${name}`, true, (e) =>
-          e instanceof GitError && /fast-forward|non-fast-forward|diverg|Not possible/i.test(e.stderr)
-            ? `${name} has diverged from its upstream and cannot be fast-forwarded; check it out and merge or rebase`
-            : undefined,
-        );
+        await this.runGit(`Update ${name}`, root, () => updateBranch(root, name), `Updated ${name}`, true, explainUpdate(name));
         return;
       case "push": {
-        const target = await pushTarget(root, name);
-        if (!target?.remote) {
-          void vscode.window.showWarningMessage("No remote configured, cannot push");
-          return;
-        }
-        // 推送是发到别人也能看到的地方，先确认目标
-        const question = target.upstream
-          ? `Push ${target.ahead ?? 0} commit${target.ahead === 1 ? "" : "s"} to ${target.upstream}?`
-          : `Branch ${name} has no upstream. Push to ${target.remote}/${name} and set it as upstream?`;
-        if ((await vscode.window.showInformationMessage(question, { modal: true }, "Push")) !== "Push") return;
-        await this.runGit(`Push ${name}`, root, () => pushBranch(root, target), `Pushed ${name}`, true, (e) =>
-          e instanceof GitError && /rejected|non-fast-forward|fetch first/i.test(e.stderr) ? "the remote has commits you don't have; update first" : undefined,
-        );
+        const target = await confirmPush(root, name);
+        if (!target) return;
+        await this.runGit(`Push ${name}`, root, () => pushBranch(root, target), `Pushed ${name}`, true, explainPush());
         return;
       }
       case "delete":
@@ -425,21 +419,10 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
     progress = false,
     explain?: (e: unknown) => string | undefined,
   ): Promise<boolean> {
-    this.log.appendLine(`[${title}] ${root}`);
     try {
-      if (progress) await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${title}…` }, fn);
-      else await fn();
-      if (done) vscode.window.setStatusBarMessage(`$(check) ${done}`, 5000);
-      return true;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      this.log.appendLine(`[error] ${title}\n${msg}`);
-      const first = explain?.(e) ?? msg.split("\n").find((l) => l.trim()) ?? msg;
-      void vscode.window.showErrorMessage(`${title} failed: ${first}`, "Show Output").then((pick) => {
-        if (pick) this.log.show(true);
-      });
-      return false;
+      return await runGitTask(this.log, { title, root, fn, done, progress, explain });
     } finally {
+      // 不管成败都刷新一次（分支、HEAD 可能已经变了）
       await this.pushState("changed", true);
     }
   }

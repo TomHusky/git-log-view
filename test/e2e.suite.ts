@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import * as vscode from "vscode";
 import type { GitLogViewApi } from "../src/extension";
 import { BRANCH_ALL, BRANCH_HEAD } from "../src/shared/protocol";
@@ -11,6 +12,13 @@ import { addCommit, type Fixture } from "./fixture";
 
 interface CommitReport {
   rows: string[];
+  heads: string[];
+  menu: { open: boolean; items: string[]; groups: string[]; selected: string | null };
+  headColors: Record<string, string>;
+  focus: string[];
+  mode: "overview" | "focus" | "single";
+  target: string[];
+  msgVisible: boolean;
   selected: string[];
   group: string;
   diffOpen: boolean;
@@ -631,7 +639,7 @@ export async function run(): Promise<void> {
     assert.deepEqual(r.domRows[1].refs, [], "main 标签应移到新提交上");
   });
 
-  await step("左侧提交视图：改动列表、勾选、按目录分组、折叠；只提交勾选的文件；修订上次提交只改信息", async () => {
+  await step("左侧提交视图：多项目总览（分支、改动数、领先数、有改动变色）→ 点项目聚焦；改动列表、勾选、按目录分组、折叠；只提交勾选的文件；修订上次提交只改信息", async () => {
     await vscode.commands.executeCommand("gitLogView.commit.focus");
     const cv = (action: string, arg?: unknown): Promise<CommitReport> => api.commitView.testCommand(action, arg, 20000) as Promise<CommitReport>;
     const cvUntil = async (pred: (r: CommitReport) => boolean, what: string, timeout = 20000): Promise<CommitReport> => {
@@ -647,9 +655,33 @@ export async function run(): Promise<void> {
     fs.writeFileSync(path.join(fx.root, "renamed.txt"), fx.aNew + "e2e 改动\n");
     fs.writeFileSync(path.join(fx.root, "dir/sub/c.txt"), "c3\n");
     fs.writeFileSync(path.join(fx.root, "e2e 新文件.txt"), "new\n");
-    let r = await cvUntil((x) => x.rows.length >= 6, "改动列表出现");
-    // 多个仓库时有仓库行（没有改动的仓库不显示）；已跟踪的默认勾选，未跟踪的不勾
-    assert.deepEqual(r.rows, ["[-] alpha main", "[x] Changes 2 files", "[x] c.txt dir/sub", "[x] renamed.txt", "[ ] Unversioned Files 1 file", "[ ] e2e 新文件.txt"]);
+    // 多个项目：先是总览，每个项目一行（有没有改动都在），没有提交框
+    let r = await cv("focus", []);
+    r = await cvUntil((x) => x.heads.some((h) => h.startsWith("alpha main 3")), "总览里 alpha 显示 3 个改动");
+    assert.equal(r.mode, "overview");
+    assert.equal(r.msgVisible, false, "总览时没有提交框");
+    assert.deepEqual(r.rows, [], "总览时不展开改动");
+    const alphaHead = r.heads.find((h) => h.startsWith("alpha"))!;
+    assert.match(alphaHead, /^alpha main 3 ↑\d+$/, `alpha 行：分支、改动数、领先上游的提交数：${alphaHead}`);
+    assert.ok(r.heads.some((h) => h === "bulk main"), `没有改动、没有上游的项目只有名字和分支：${r.heads.join(" | ")}`);
+    assert.notEqual(r.headColors.alpha, r.headColors.bulk, "有改动的项目名字变色");
+    // 点项目行：聚焦它，出现改动和提交框
+    r = await cv("clickHead", { root: fx.root });
+    assert.equal(r.mode, "focus");
+    assert.deepEqual(r.focus, [fx.root]);
+    r = await cvUntil((x) => x.rows.length >= 5, "改动列表出现");
+    // 已跟踪的默认勾选，未跟踪的不勾
+    assert.deepEqual(r.rows, ["[x] Changes 2 files", "[x] c.txt dir/sub", "[x] renamed.txt", "[ ] Unversioned Files 1 file", "[ ] e2e 新文件.txt"]);
+    assert.equal(r.msgVisible, true);
+    assert.deepEqual(r.target, ["main2 files"], "提交框上写着提交到哪个分支、几个文件");
+    // ⌘ + 点另一个项目：两个一起聚焦；再点一次去掉；再点 alpha 自己回到总览
+    r = await cv("clickHead", { root: fx.bulk, toggle: true });
+    assert.deepEqual(r.focus, [fx.root, fx.bulk]);
+    r = await cv("clickHead", { root: fx.bulk, toggle: true });
+    assert.deepEqual(r.focus, [fx.root]);
+    r = await cv("clickHead", { root: fx.root });
+    assert.equal(r.mode, "overview");
+    r = await cv("focus", fx.root);
     assert.deepEqual(api.changes.counts(), { checked: 2, total: 3 });
     assert.equal(r.info, "2 of 3 files checked");
     assert.notEqual(r.firstFileColor, r.foreground, "修改过的文件名应是蓝色，不是普通文字色");
@@ -688,7 +720,7 @@ export async function run(): Promise<void> {
     }
     // 按目录分组
     r = await cv("group", "tree");
-    assert.deepEqual(r.rows.slice(2, 5), ["[ ] dir/sub 1 file", "[ ] c.txt", "[x] renamed.txt"], r.rows.join(" | "));
+    assert.deepEqual(r.rows.slice(1, 4), ["[ ] dir/sub 1 file", "[ ] c.txt", "[x] renamed.txt"], r.rows.join(" | "));
     r = await cv("group", "flat");
     // 折叠 / 展开分组
     r = await cv("collapse", "Changes");
@@ -719,8 +751,9 @@ export async function run(): Promise<void> {
     let lr = await until((x) => x.commits[0]?.subject === "feat: e2e 提交", "Git Log 里出现新提交");
     lr = await act("select", 0);
     assert.deepEqual(lr.details?.files, ["A e2e 新文件.txt", "M renamed.txt"]);
-    r = await cvUntil((x) => x.rows.length === 3 && x.message === "", "提交后列表只剩没勾选的 c.txt、信息框清空");
-    assert.deepEqual(r.rows, ["[ ] alpha main", "[ ] Changes 1 file", "[ ] c.txt dir/sub"], "没勾选的 c.txt 应该还在，且仍然不勾");
+    r = await cvUntil((x) => x.rows.length === 2 && x.message === "", "提交后列表只剩没勾选的 c.txt、信息框清空");
+    assert.deepEqual(r.rows, ["[ ] Changes 1 file", "[ ] c.txt dir/sub"], "没勾选的 c.txt 应该还在，且仍然不勾");
+    assert.ok(r.heads.find((h) => h.startsWith("alpha"))!.startsWith("alpha main 1 ↑"), "提交后领先数增加、改动数变 1");
     assert.equal(r.commitDisabled, true);
     // 修订：不勾任何文件，勾上「修订」自动填入上次信息，只改信息
     r = await cv("amend", true);
@@ -737,6 +770,74 @@ export async function run(): Promise<void> {
     assert.equal(r.commitLabel, "Commit");
     // 没勾文件、也不是修订：不提交
     assert.equal(await api.commitView.commit("x", false, false), false);
+  });
+
+  await step("左侧提交视图：点 ↓N 拉取、工具栏全部更新、点分支名切分支", async () => {
+    const cv = (action: string, arg?: unknown): Promise<CommitReport> => api.commitView.testCommand(action, arg, 30000) as Promise<CommitReport>;
+    const cvUntil = async (pred: (r: CommitReport) => boolean, what: string, timeout = 30000): Promise<CommitReport> => {
+      const t0 = Date.now();
+      let r = await cv("report");
+      while (!pred(r)) {
+        if (Date.now() - t0 > timeout) throw new Error(`等待超时：${what}\n最后状态：${JSON.stringify({ heads: r.heads, menu: r.menu })}`);
+        await sleep(200);
+        r = await cv("report");
+      }
+      return r;
+    };
+    const sh = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd }).toString().trim();
+    // 给 bulk 一个真的（本地）远程，再用另一个克隆往远程推两个提交，相当于同事推了代码
+    const dir = path.dirname(fx.bulk);
+    const orig = sh(fx.bulk, "rev-parse", "HEAD");
+    const bare = path.join(dir, "bulk-remote.git");
+    const other = path.join(dir, "bulk-colleague");
+    sh(dir, "clone", "-q", "--bare", fx.bulk, bare);
+    sh(fx.bulk, "remote", "add", "origin", bare);
+    sh(fx.bulk, "fetch", "-q", "origin");
+    sh(fx.bulk, "branch", "-q", "--set-upstream-to=origin/main", "main");
+    sh(dir, "clone", "-q", bare, other);
+    addCommit(other, "remote1.txt", "remote 1");
+    addCommit(other, "remote2.txt", "remote 2");
+    sh(other, "push", "-q");
+    try {
+      sh(fx.bulk, "fetch", "-q");
+      await cv("focus", []);
+      await api.changes.refresh();
+      await cvUntil((x) => x.heads.includes("bulk main ↓2"), "bulk 显示落后 2 个提交");
+      // 点 ↓2：拉取
+      await cv("repoAct", { root: fx.bulk, act: "update" });
+      await cvUntil((x) => x.heads.includes("bulk main"), "拉取后不再落后");
+      assert.equal(sh(fx.bulk, "log", "-1", "--format=%s"), "remote 2");
+      // 工具栏「全部更新」：不用先 fetch，直接拉到最新（alpha 的远程不存在，会单独报错，不影响别的项目）
+      addCommit(other, "remote3.txt", "remote 3");
+      sh(other, "push", "-q");
+      await cv("updateAll");
+      const t0 = Date.now();
+      while (sh(fx.bulk, "log", "-1", "--format=%s") !== "remote 3") {
+        if (Date.now() - t0 > 30000) throw new Error("全部更新后 bulk 没有拉到 remote 3");
+        await sleep(200);
+      }
+      // 点分支名：弹出分支菜单（本地 / 远程分组，当前分支打勾），选一个切过去
+      sh(fx.bulk, "branch", "feature-x");
+      await cv("clickBranch", fx.bulk);
+      let r = await cvUntil((x) => x.menu.open, "分支菜单弹出");
+      assert.deepEqual(r.menu.groups, ["Local Branches", "Remote Branches"]);
+      assert.equal(r.menu.selected, "main");
+      assert.ok(r.menu.items.includes("New Branch…") && r.menu.items.includes("feature-x") && r.menu.items.includes("origin/main"), r.menu.items.join(" | "));
+      await cv("pickMenu", "l:feature-x");
+      await cvUntil((x) => x.heads.some((h) => h.startsWith("bulk feature-x")), "切到 feature-x");
+      assert.equal(sh(fx.bulk, "branch", "--show-current"), "feature-x");
+      await cv("clickBranch", fx.bulk);
+      await cvUntil((x) => x.menu.open, "分支菜单弹出");
+      await cv("pickMenu", "l:main");
+      await cvUntil((x) => x.heads.some((h) => h.startsWith("bulk main")), "切回 main");
+    } finally {
+      // 后面的步骤还要用 bulk 的 1000 个提交：还原
+      sh(fx.bulk, "switch", "-q", "main");
+      sh(fx.bulk, "reset", "-q", "--hard", orig);
+      sh(fx.bulk, "branch", "-q", "-D", "feature-x");
+      sh(fx.bulk, "remote", "remove", "origin");
+      await api.changes.refresh();
+    }
   });
 
   await step("检测新版本：有新版本时工具栏出现更新按钮，已是最新时消失；安装包能从发布仓库取下来", async () => {
@@ -841,6 +942,10 @@ export async function run(): Promise<void> {
       await screenshot("panel-dark");
       await vscode.commands.executeCommand("gitLogView.commit.focus");
       await api.changes.refresh();
+      await api.commitView.testCommand("focus", []);
+      await sleep(1200);
+      await screenshot("commit-overview-dark");
+      await api.commitView.testCommand("focus", fx.root);
       await sleep(1200);
       await screenshot("commit-ide-dark");
       if (process.env.GLV_WIDE_SHOT) {

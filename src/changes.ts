@@ -4,7 +4,7 @@
 
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { getHead, getStatus } from "./git";
+import { getHead, getStatus, getUpstreamTrack } from "./git";
 import { RepoManager } from "./repos";
 import { REV_SCHEME, revUri } from "./revisionFs";
 import type { WorkingChange } from "./shared/protocol";
@@ -13,6 +13,9 @@ interface RepoChanges {
   root: string;
   label: string;
   branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
   changes: WorkingChange[];
   error?: string;
 }
@@ -74,10 +77,11 @@ export class ChangesModel implements vscode.Disposable {
     return isDefaultChecked(c) ? !this.unchecked.has(key(root, c.path)) : this.checkedExtra.has(key(root, c.path));
   }
 
-  /** 每个仓库里勾选的改动（没有勾选的仓库不出现） */
-  checked(): Map<string, WorkingChange[]> {
+  /** 每个仓库里勾选的改动（没有勾选的仓库不出现）；传 roots 时只看这些仓库 */
+  checked(roots?: readonly string[]): Map<string, WorkingChange[]> {
     const out = new Map<string, WorkingChange[]>();
     for (const r of this.repos) {
+      if (roots && !roots.includes(r.root)) continue;
       const sel = r.changes.filter((c) => this.isChecked(r.root, c));
       if (sel.length) out.set(r.root, sel);
     }
@@ -140,9 +144,18 @@ export class ChangesModel implements vscode.Disposable {
       infos.map(async (info): Promise<RepoChanges> => {
         try {
           const [changes, head] = await Promise.all([getStatus(info.root), getHead(info.root)]);
-          return { root: info.root, label: info.label, branch: head.branch, changes };
+          const track = head.branch ? await getUpstreamTrack(info.root, head.branch) : null;
+          return {
+            root: info.root,
+            label: info.label,
+            branch: head.branch,
+            upstream: track && !track.gone ? track.upstream : null,
+            ahead: track?.ahead ?? 0,
+            behind: track?.behind ?? 0,
+            changes,
+          };
         } catch (e) {
-          return { root: info.root, label: info.label, branch: null, changes: [], error: (e as Error).message };
+          return { root: info.root, label: info.label, branch: null, upstream: null, ahead: 0, behind: 0, changes: [], error: (e as Error).message };
         }
       }),
     );

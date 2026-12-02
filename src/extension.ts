@@ -50,7 +50,7 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   // ---------------------------------------------------------- 左侧「提交」视图
   const changes = new ChangesModel(repos);
   const updater = new Updater(context, log);
-  const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, () => provider.currentRoot(), updater);
+  const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, (root) => provider.showRepo(root), updater);
   context.subscriptions.push(
     log,
     changes,

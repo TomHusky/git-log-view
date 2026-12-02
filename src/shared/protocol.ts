@@ -146,9 +146,19 @@ export interface RepoSnapshot {
   root: string;
   label: string;
   branch: string | null;
+  /** 当前分支的上游（origin/main）；没有上游或游离 HEAD 时为 null */
+  upstream: string | null;
+  /** 相对上游领先 / 落后的提交数（上次 fetch 时的） */
+  ahead: number;
+  behind: number;
+  /** 这个项目正在拉取 / 推送 / fetch */
+  busy: boolean;
   error?: string;
   changes: ChangeRow[];
 }
+
+/** 项目行上的操作 */
+export type RepoAction = "update" | "push" | "fetch" | "newBranch" | "log" | "terminal";
 
 export interface CommitSnapshot {
   repos: RepoSnapshot[];
@@ -171,8 +181,15 @@ export type CommitToHost =
   | { type: "openFile"; item: FileRef }
   | { type: "fileHistory"; item: FileRef }
   | { type: "rollback"; items: FileRef[] }
-  | { type: "commit"; message: string; amend: boolean; push: boolean }
-  | { type: "amendToggled"; on: boolean; message: string }
+  /** roots：聚焦的项目（只提交这些项目里勾选的文件） */
+  | { type: "commit"; message: string; amend: boolean; push: boolean; roots: string[] }
+  | { type: "amendToggled"; on: boolean; message: string; roots: string[] }
+  | { type: "repoAction"; root: string; action: RepoAction }
+  /** 工具栏：全部项目一起更新 / fetch */
+  | { type: "allAction"; action: "update" | "fetch" }
+  /** 点分支名：要分支列表 */
+  | { type: "listBranches"; root: string }
+  | { type: "checkout"; root: string; branch: string; remote: boolean }
   /** 打开底部的 Git Log 面板 */
   | { type: "openLog" }
   /** 点工具栏上的更新按钮：确认后下载并安装新版本 */
@@ -187,6 +204,7 @@ export type CommitToWebview =
   | { type: "focus" }
   /** 左边某个文件的差异是否开着：开着时单击别的文件直接切换差异 */
   | { type: "diffOpen"; open: boolean }
+  | { type: "branches"; root: string; current: string | null; local: string[]; remote: string[] }
   /** 有新版本时 info 不为 null，工具栏显示更新按钮 */
   | { type: "update"; info: { version: string; current: string } | null }
   | { type: "test"; action: string; arg?: unknown };
