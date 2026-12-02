@@ -843,7 +843,7 @@ export async function run(): Promise<void> {
   await step("合并冲突：Commit 视图横幅、Conflicts 标签页（取一边 / 合并）、三栏合并编辑器（应用 / 追加 / 撤回 / 魔法棒 / Apply）、重新打开冲突、提交合并；变基冲突继续", async () => {
     type CR = CommitReport & { banner: string[]; bannerButtons: string[]; locked: number; conflictActs: string[]; amendVisible: boolean; pushLabel: string; skipLabel: string };
     interface ConflictsReport { head: string; columns: string[]; rows: string[]; selected: string[]; buttons: { ours: string; theirs: string; oursDisabled: boolean; mergeDisabled: boolean; hint: string }; done: string; abort: string }
-    interface MergeReport { counter: string; kinds: string[]; states: string[]; result: string; notice: string; arrows: { L: number; R: number; undo: number }; lineClasses: Record<string, string[]>; words: string[]; ribbons: { L: number; R: number }; heads: string[]; disabled: { wand: boolean; allA: boolean } }
+    interface MergeReport { markers: string[]; counter: string; kinds: string[]; states: string[]; result: string; notice: string; arrows: { L: number; R: number; undo: number }; lineClasses: Record<string, string[]>; words: string[]; ribbons: { L: number; R: number }; heads: string[]; disabled: { wand: boolean; allA: boolean } }
     const game = fx.game;
     const sh = (...args: string[]): string => execFileSync("git", args, { cwd: game }).toString().trim();
     const E = "src/main/java/com/game/enums/AppPackageEnum.java";
@@ -881,6 +881,11 @@ export async function run(): Promise<void> {
     assert.equal(r.message, "Merge branch 'develop' into feature-dialog", "提交信息自动填好");
     assert.equal(r.amendVisible, false, "合并时不能修订");
     assert.ok(r.locked >= 2, "自动合并好的文件勾选框锁住");
+    // 提交区：默认够高、按钮不被挤出去；拖上沿的把手能调高
+    const h0 = (r as unknown as { height: { message: number; buttonsVisible: boolean } }).height;
+    assert.ok(h0.buttonsVisible, `按钮完整显示：${JSON.stringify(h0)}`);
+    const dragged = (await cv("dragSplitter", 60)) as unknown as { height: { message: number; buttonsVisible: boolean } };
+    assert.ok(dragged.height.message >= h0.message + 50, `往上拖 60px 后变高：${h0.message} → ${dragged.height.message}`);
     assert.ok(r.conflictActs.includes("AppPackageEnum.java:c-merge") && r.conflictActs.includes("LegacyRoute.java:c-ours") && !r.conflictActs.includes("LegacyRoute.java:c-merge"), r.conflictActs.join(" | "));
 
     // 单击冲突文件就打开它的合并编辑器，再点另一个就切过去（前一个还开着）
@@ -956,6 +961,9 @@ export async function run(): Promise<void> {
     assert.deepEqual(m.kinds, ["L", "L", "C", "R"]);
     assert.equal(m.counter, "4 changes. 1 conflict.");
     assert.deepEqual(m.arrows, { L: 3, R: 2, undo: 0 });
+    assert.deepEqual(m.markers, ["ins", "mod", "cf", "ins"], "右边标记条：每处没处理的改动一个色块");
+    m = await mg(E, "jump", { i: 2 });
+    assert.equal(m.markers.length, 4);
     assert.ok(m.words.includes("v2/"), `PRO 那行只高亮 v2/：${m.words.join(",")}`);
     if (process.env.GLV_SHOT_DIR) {
       await mg(E, "next");
@@ -983,6 +991,7 @@ export async function run(): Promise<void> {
     // 非冲突的一次全放进去；手动改一下结果
     m = await mg(E, "allA");
     assert.equal(m.counter, "All changes have been processed.");
+    assert.deepEqual(m.markers, [], "全部处理完，标记条清空");
     m = await mg(E, "type", { text: "// merged\n" });
     assert.ok(m.result.startsWith("// merged\npackage com.game.enums;\n") && m.result.includes("import com.game.common.exception.BusinessException;\n"), m.result.slice(0, 160));
     await mg(E, "apply-all-and-finish");

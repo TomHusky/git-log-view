@@ -32,6 +32,8 @@ interface Persist {
   collapsed: string[];
   /** 提交信息区的高度（px） */
   msgHeight: number;
+  /** 布局版本：老版本默认高度 190 偏矮，升级时换成新的默认值 */
+  layoutV?: number;
   /** 聚焦的项目（多个项目时） */
   focus: string[];
   /** 合并 / 变基时自动填进去的信息：哪次操作填的、填的是什么（操作结束时没改过就清掉） */
@@ -43,7 +45,7 @@ const persist: Persist = {
   filled: "",
   group: "flat",
   collapsed: [],
-  msgHeight: 190,
+  msgHeight: 280,
   focus: [],
   opFilled: {},
   ...((vsc.getState() as Partial<Persist> | undefined) ?? {}),
@@ -188,9 +190,21 @@ app.append(toolbar, crumb, changesEl, idle, msgWrap);
 msg.value = persist.drafts[persist.focus.join("\n")] ?? "";
 amendChk.checked = persist.amend;
 
+// 老版本的默认高度（190）放不下 COMMIT TO + 冲突提示 + 两个按钮：没拖过的换成新默认值
+if (!persist.layoutV) {
+  if (persist.msgHeight === 190) persist.msgHeight = 280;
+  persist.layoutV = 1;
+  save();
+}
+
+/** 提交区至少要这么高：信息框以外的东西（COMMIT TO、Amend、提示、按钮）都放得下，信息框至少 3 行 */
+function minMsgHeight(): number {
+  const others = [target, amendRow, info, buttons].reduce((h, e) => h + (e.hidden || !e.offsetParent ? 0 : e.offsetHeight + 8), 0);
+  return Math.max(150, others + 18 + 64);
+}
 function applyLayout(): void {
-  const max = Math.max(150, app.clientHeight - 160);
-  msgPane.style.height = `${Math.min(persist.msgHeight, max)}px`;
+  const max = Math.max(minMsgHeight(), app.clientHeight - 140);
+  msgPane.style.height = `${Math.max(minMsgHeight(), Math.min(persist.msgHeight, max))}px`;
 }
 applyLayout();
 new ResizeObserver(applyLayout).observe(app);
@@ -571,6 +585,7 @@ function render(): void {
   syncOpMessage();
   renderTarget();
   refreshState();
+  applyLayout();
 }
 
 /** 聚焦的唯一一个项目正在合并 / 变基时返回它 */
@@ -1038,7 +1053,13 @@ changesEl.addEventListener("keydown", (e) => {
   }
 });
 
-// 分隔条：拖动调整提交信息区的高度
+// 分隔条：拖动调整提交信息区的高度；双击恢复默认
+splitter.title = "Drag to resize · double-click to reset";
+splitter.addEventListener("dblclick", () => {
+  persist.msgHeight = 280;
+  applyLayout();
+  save();
+});
 splitter.addEventListener("mousedown", (e) => {
   e.preventDefault();
   const startY = e.clientY;
@@ -1046,7 +1067,7 @@ splitter.addEventListener("mousedown", (e) => {
   splitter.classList.add("active");
   document.body.style.cursor = "row-resize";
   const move = (ev: MouseEvent): void => {
-    persist.msgHeight = Math.round(Math.min(Math.max(110, startH - (ev.clientY - startY)), Math.max(150, app.clientHeight - 160)));
+    persist.msgHeight = Math.round(Math.min(Math.max(minMsgHeight(), startH - (ev.clientY - startY)), Math.max(minMsgHeight(), app.clientHeight - 140)));
     applyLayout();
   };
   const up = (): void => {
@@ -1216,7 +1237,7 @@ function report(): unknown {
     foreground: style(document.body, "color"),
     fileIcons: [...changesEl.querySelectorAll<HTMLElement>(".row.file .fi")].map((e) => e.dataset.icon ?? ""),
     folderIcons: [...changesEl.querySelectorAll<HTMLElement>(".row.dir .fi")].map((e) => e.dataset.icon ?? ""),
-    height: { list: changesEl.clientHeight, message: msgPane.clientHeight },
+    height: { list: changesEl.clientHeight, message: msgPane.clientHeight, min: minMsgHeight(), buttonsVisible: buttons.getBoundingClientRect().bottom <= msgPane.getBoundingClientRect().bottom + 1 },
     menu: menuState(),
   };
 }
@@ -1319,6 +1340,15 @@ async function runTest(action: string, arg: unknown): Promise<void> {
     case "skip":
       skipBtn.click();
       break;
+    case "dragSplitter": {
+      // 拖动分隔条：arg = 往上拖多少像素
+      const r = splitter.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      splitter.dispatchEvent(new MouseEvent("mousedown", { clientY: y, bubbles: true }));
+      document.dispatchEvent(new MouseEvent("mousemove", { clientY: y - (arg as number), bubbles: true }));
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      break;
+    }
   }
   await new Promise((r) => setTimeout(r, 120));
   send({ type: "testReport", report: report() });

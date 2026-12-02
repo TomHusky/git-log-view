@@ -2,7 +2,7 @@
   "name": "git-log-view",
   "displayName": "Git Log View",
   "description": "IntelliJ IDEA-style Git for VS Code: a Git Log panel (branch tree, commit graph, filters, changed files, native diff, file history) and a Commit view (commit selected files, amend, push, rollback)",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "publisher": "local",
   "license": "MIT",
   "engines": {

@@ -308,7 +308,8 @@ function buildCenter(state: EditorState): { deco: DecorationSet; lines: RangeSet
     const s = chunks[i];
     const r = ranges[i];
     if (!r) continue;
-    const cls = isConflict(s) && !resolved(s) ? "m-cf" : resolved(s) && !onlyIgnored(s) ? "m-done" : "";
+    // 冲突 = 红；处理过 = 淡灰；还没放进去的修改（结果里还是原来那几行）= 蓝，和 IDEA 一样
+    const cls = isConflict(s) && !resolved(s) ? "m-cf" : resolved(s) ? (onlyIgnored(s) ? "" : "m-done") : s.c.base[1] > s.c.base[0] ? "m-mod" : "";
     const [a, b] = centerLines(state, r);
     if (cls) {
       const full = `${cls}${i === cur && !resolved(s) ? " m-cur" : ""}`;
@@ -352,7 +353,9 @@ const svgL = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 const svgR = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 gutL.appendChild(svgL);
 gutR.appendChild(svgR);
-panes.append(paneEls.L, gutL, paneEls.C, gutR, paneEls.R);
+const ruler = el("div", "ruler");
+ruler.title = "Unresolved changes — click to jump";
+panes.append(paneEls.L, gutL, paneEls.C, gutR, paneEls.R, ruler);
 
 const views: Partial<Record<Side, EditorView>> = {};
 
@@ -592,6 +595,15 @@ function next(dir: 1 | -1, quiet = false): void {
   refresh();
 }
 
+/** 点标记条上的色块：跳到那一块 */
+function jump(i: number): void {
+  if (!chunks[i]) return;
+  cur = i;
+  const c = views.C!;
+  c.dispatch({ effects: EditorView.scrollIntoView(c.state.field(rangesField)[i].from, { y: "start", yMargin: 60 }) });
+  refresh();
+}
+
 function dirty(): boolean {
   return edited || chunks.some(touched);
 }
@@ -619,6 +631,9 @@ app.addEventListener("click", (e) => {
       break;
     case "undo":
       undo(i);
+      break;
+    case "jump":
+      jump(i);
       break;
     case "prev":
       next(-1);
@@ -813,7 +828,39 @@ function drawRibbons(): void {
   };
   draw(svgL, "L");
   draw(svgR, "R");
+  drawRuler();
 }
+
+/** 标记条：整个结果文件按比例缩到标记条高度，只画还没处理的改动 */
+function drawRuler(): void {
+  const C = views.C;
+  if (!C) return;
+  const st = C.state;
+  const ranges = st.field(rangesField);
+  const H = ruler.clientHeight;
+  const total = Math.max(C.contentHeight, 1);
+  const lh = C.defaultLineHeight;
+  const out: string[] = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const s = chunks[i];
+    if (resolved(s) || !ranges[i]) continue;
+    const [a, b] = centerLines(st, ranges[i]);
+    const lines = Math.max(b - a, s.c.ours[1] - s.c.ours[0], s.c.theirs[1] - s.c.theirs[0], 1);
+    const kind = isConflict(s) ? "cf" : s.c.base[1] > s.c.base[0] ? "mod" : "ins";
+    const what = isConflict(s) ? "Conflict" : kind === "mod" ? "Change" : "Insertion";
+    out.push(`<span class="mk ${kind}${i === cur ? " cur" : ""}" data-act="jump" data-i="${i}" title="${what} — click to jump" style="top:${(heightAt(C, a) / total) * H}px;height:${Math.max(6, ((lines * lh) / total) * H)}px"></span>`);
+  }
+  const sc = C.scrollDOM;
+  if (sc.scrollHeight > sc.clientHeight + 1) out.push(`<span class="thumb" style="top:${(sc.scrollTop / sc.scrollHeight) * H}px;height:${(sc.clientHeight / sc.scrollHeight) * H}px"></span>`);
+  ruler.innerHTML = out.join("");
+}
+ruler.addEventListener("mousedown", (e) => {
+  if ((e.target as HTMLElement).closest(".mk")) return;
+  const C = views.C;
+  if (!C) return;
+  const r = ruler.getBoundingClientRect();
+  C.scrollDOM.scrollTop = ((e.clientY - r.top) / r.height) * C.scrollDOM.scrollHeight - C.scrollDOM.clientHeight / 2;
+});
 new ResizeObserver(() => scheduleRibbons()).observe(panes);
 
 // ================================================================ 消息 + e2e
@@ -836,6 +883,7 @@ function report(): unknown {
     lineClasses: { L: cls("L"), C: cls("C"), R: cls("R") },
     words: [...app.querySelectorAll(".m-wd")].map((e) => e.textContent),
     ribbons: { L: svgL.querySelectorAll("path").length, R: svgR.querySelectorAll("path").length },
+    markers: [...ruler.querySelectorAll<HTMLElement>(".mk")].map((m) => m.classList[1]),
     heads: [...heads.querySelectorAll(".head")].map((h) => h.textContent),
     scroll: { L: views.L?.scrollDOM.scrollTop, C: views.C?.scrollDOM.scrollTop, R: views.R?.scrollDOM.scrollTop },
     disabled: { wand: wandBtn.disabled, allA: allA.disabled },
@@ -871,6 +919,9 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       break;
     case "next":
       nextBtn.click();
+      break;
+    case "jump":
+      ruler.querySelector<HTMLElement>(`.mk[data-i="${a.i}"]`)?.click();
       break;
     case "hl":
       hlSel.value = String(arg);

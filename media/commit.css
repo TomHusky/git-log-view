@@ -366,16 +366,34 @@ body.vscode-light .fi svg {
 
 /* ------------------------------------------------------------ 分隔条 */
 
+/* 提交区上沿的拖动条：一条分隔线 + 中间一个小把手，鼠标放上去变亮，拖动调整高度（双击恢复默认） */
 .splitter {
   flex: none;
-  height: 4px;
-  margin: -2px 0;
+  position: relative;
+  height: 9px;
   cursor: row-resize;
-  z-index: 2;
+  border-top: 1px solid var(--border);
 }
-
+.splitter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 32px;
+  height: 4px;
+  margin-left: -16px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--vscode-foreground) 22%, transparent);
+  transition: background 0.12s, width 0.12s, margin-left 0.12s;
+}
 .splitter:hover,
 .splitter.active {
+  border-top-color: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
+}
+.splitter:hover::after,
+.splitter.active::after {
+  width: 44px;
+  margin-left: -22px;
   background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
 }
 
@@ -387,8 +405,7 @@ body.vscode-light .fi svg {
   flex: none;
   gap: 8px;
   min-height: 110px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid var(--border);
+  padding: 0 10px 10px;
 }
 
 .amend-row {
