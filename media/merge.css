@@ -1,0 +1,199 @@
+/* 三栏合并编辑器（仿 IDEA）。编辑器字体、背景取 VS Code 主题变量；改动的颜色照 IDEA：新增绿、修改蓝、冲突红。 */
+
+:root {
+  --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
+  --muted: var(--vscode-descriptionForeground);
+  --hover: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
+  --ln: var(--vscode-editorLineNumber-foreground, #6e7681);
+  --ins: rgba(115, 189, 121, 0.2);
+  --ins-b: rgba(115, 189, 121, 0.55);
+  --ins-w: rgba(115, 189, 121, 0.42);
+  --mod: rgba(112, 174, 255, 0.18);
+  --mod-b: rgba(112, 174, 255, 0.55);
+  --mod-w: rgba(112, 174, 255, 0.4);
+  --cf: rgba(241, 76, 76, 0.2);
+  --cf-b: rgba(241, 76, 76, 0.6);
+  --cf-w: rgba(241, 76, 76, 0.42);
+  --done: rgba(255, 255, 255, 0.045);
+  --cur: rgba(255, 255, 255, 0.07);
+  --c-ok: #73bd79;
+  --c-warn: #e2c08d;
+  --c-cf: #f75464;
+  /* 语法高亮：VS Code 默认深色主题（Dark Modern） */
+  --t-keyword: #569cd6;
+  --t-control: #c586c0;
+  --t-string: #ce9178;
+  --t-number: #b5cea8;
+  --t-comment: #6a9955;
+  --t-type: #4ec9b0;
+  --t-func: #dcdcaa;
+  --t-var: #9cdcfe;
+  --t-meta: #d7ba7d;
+  --t-tag: #569cd6;
+  --t-attr: #9cdcfe;
+}
+body.vscode-light {
+  --ins: rgba(61, 138, 61, 0.16);
+  --ins-b: rgba(61, 138, 61, 0.55);
+  --ins-w: rgba(61, 138, 61, 0.32);
+  --mod: rgba(47, 111, 208, 0.13);
+  --mod-b: rgba(47, 111, 208, 0.5);
+  --mod-w: rgba(47, 111, 208, 0.28);
+  --cf: rgba(209, 36, 47, 0.13);
+  --cf-b: rgba(209, 36, 47, 0.5);
+  --cf-w: rgba(209, 36, 47, 0.28);
+  --done: rgba(0, 0, 0, 0.035);
+  --cur: rgba(0, 0, 0, 0.05);
+  --c-ok: #3d8a3d;
+  --c-warn: #9a6a12;
+  --c-cf: #c93a3a;
+  /* VS Code 默认浅色主题（Light Modern） */
+  --t-keyword: #0000ff;
+  --t-control: #af00db;
+  --t-string: #a31515;
+  --t-number: #098658;
+  --t-comment: #008000;
+  --t-type: #267f99;
+  --t-func: #795e26;
+  --t-var: #001080;
+  --t-meta: #795e26;
+  --t-tag: #800000;
+  --t-attr: #e50000;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+body {
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+}
+#app { height: 100%; display: flex; flex-direction: column; }
+.icon, .bar svg, .notice svg, .head svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 顶部工具栏 */
+.bar { height: 32px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--border); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.bar .tool { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--vscode-icon-foreground, inherit); cursor: pointer; padding: 0; }
+.bar .tool:hover:not(:disabled), .bar .lk:hover:not(:disabled) { background: var(--hover); }
+.bar button:disabled { opacity: 0.35; cursor: default; }
+.bar .sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+.bar .lab { color: var(--muted); margin-left: 2px; }
+.bar .lk { height: 22px; padding: 0 6px; border: 0; border-radius: 4px; background: none; color: var(--vscode-foreground); font: inherit; cursor: pointer; }
+.bar .sel { height: 22px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--vscode-foreground); font: inherit; cursor: pointer; outline: none; padding: 0 2px; }
+.bar .sel:hover { background: var(--hover); }
+.bar .sel option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+.bar .cnt { margin-left: auto; color: var(--muted); padding-left: 8px; }
+
+/* 全部处理完 / 换比较方式时的提示条 */
+.notice { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--c-ok) 13%, transparent); animation: fade 0.2s; }
+.notice[hidden] { display: none; }
+.notice .ok { color: var(--c-ok); }
+.notice.warn { background: color-mix(in srgb, var(--c-warn) 14%, transparent); }
+.notice.warn .icon { color: var(--c-warn); }
+.notice a { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
+.notice a:hover { text-decoration: underline; }
+
+/* 三栏标题 */
+.heads { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); height: 26px; align-items: center; border-bottom: 1px solid var(--border); font-size: 12px; }
+.head { display: flex; align-items: center; gap: 5px; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.head .lock { width: 12px; height: 12px; color: var(--muted); }
+.head b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.head.center b { flex: none; }
+.head .sub { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+
+/* 三栏 + 中间两条连线区 */
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); }
+.pane { min-width: 0; min-height: 0; position: relative; }
+.pane .cm-editor { height: 100%; }
+.rib { position: relative; overflow: hidden; }
+.rib svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rib path { stroke-width: 0.8; }
+.rib .r-ins { fill: var(--ins); stroke: var(--ins-b); }
+.rib .r-mod { fill: var(--mod); stroke: var(--mod-b); }
+.rib .r-cf { fill: var(--cf); stroke: var(--cf-b); }
+
+/* CodeMirror：字体、颜色跟 VS Code 编辑器一样 */
+.cm-editor { background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); font-size: var(--vscode-editor-font-size, 12px); }
+.cm-editor.cm-focused { outline: none; }
+.cm-scroller { font-family: var(--vscode-editor-font-family, Menlo, Monaco, monospace) !important; line-height: 1.55 !important; }
+.cm-content { caret-color: var(--vscode-editorCursor-foreground); }
+.cm-cursor { border-left-color: var(--vscode-editorCursor-foreground) !important; }
+.cm-selectionBackground { background: var(--vscode-editor-inactiveSelectionBackground) !important; }
+.cm-focused .cm-selectionBackground { background: var(--vscode-editor-selectionBackground) !important; }
+.cm-gutters { background: var(--vscode-editorGutter-background, var(--vscode-editor-background)) !important; color: var(--ln) !important; border: 0 !important; }
+.cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 6px !important; min-width: 32px; font-size: 0.92em; }
+.cm-panels { background: var(--vscode-editorWidget-background) !important; color: var(--vscode-editorWidget-foreground, inherit) !important; border-color: var(--border) !important; }
+.cm-panels input, .cm-panels button { font: inherit; }
+.cm-searchMatch { background: var(--vscode-editor-findMatchHighlightBackground) !important; }
+.cm-searchMatch-selected { background: var(--vscode-editor-findMatchBackground) !important; }
+
+/* 左栏：行号放在右边（靠中间），和 IDEA 一样；按钮在代码和行号之间。
+   不能把整个滚动区反向（那样一打开就停在最右边），只把行号栏排到代码后面、贴着右边 */
+.pane.left .cm-content { order: 1; }
+.pane.left .cm-gutters { order: 2; flex-direction: row-reverse; position: sticky; left: auto !important; inset-inline-start: auto !important; right: 0; }
+.pane.left .cm-lineNumbers .cm-gutterElement { text-align: right; }
+.pane.right .cm-lineNumbers .cm-gutterElement, .pane.center .cm-lineNumbers .cm-gutterElement { text-align: left; }
+
+/* 改动的底色：代码行和行号栏一起铺 */
+.m-ins { background-color: var(--ins); }
+.m-mod { background-color: var(--mod); }
+.m-cf { background-color: var(--cf); }
+.m-done { background-color: var(--done); }
+.cm-gutterElement.m-ins { background-color: var(--ins); }
+.cm-gutterElement.m-mod { background-color: var(--mod); }
+.cm-gutterElement.m-cf { background-color: var(--cf); }
+.cm-gutterElement.m-done { background-color: var(--done); }
+.m-ins .m-wd { background: var(--ins-w); border-radius: 2px; }
+.m-mod .m-wd { background: var(--mod-w); border-radius: 2px; }
+.m-cf .m-wd { background: var(--cf-w); border-radius: 2px; }
+.m-cur { background-image: linear-gradient(var(--cur), var(--cur)); }
+.cm-line.m-cur.m-first { box-shadow: inset 0 1px 0 var(--vscode-focusBorder); }
+.cm-line.m-cur.m-last { box-shadow: inset 0 -1px 0 var(--vscode-focusBorder); }
+.cm-line.m-cur.m-first.m-last { box-shadow: inset 0 1px 0 var(--vscode-focusBorder), inset 0 -1px 0 var(--vscode-focusBorder); }
+
+/* » « × ↶ 按钮：一样大，间隔开免得误点 */
+.m-acts .cm-gutterElement, .m-undo .cm-gutterElement { padding: 0 5px; display: flex; align-items: center; }
+.acts { display: inline-flex; align-items: center; gap: 8px; height: 100%; }
+.acts.spacer { width: 56px; }
+.acts.spacer.u { width: 22px; }
+.arr {
+  position: relative; width: 24px; height: 17px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; cursor: pointer;
+  color: var(--vscode-editor-foreground); background: color-mix(in srgb, var(--vscode-editor-foreground) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vscode-editor-foreground) 14%, transparent); transition: background 0.1s, transform 0.1s;
+}
+.arr svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.arr:hover { background: var(--vscode-button-background); color: var(--vscode-button-foreground); box-shadow: none; }
+.arr:active { transform: scale(0.94); }
+.arr.x { color: var(--muted); }
+.arr.x svg { width: 13px; height: 13px; }
+.arr.x:hover { background: color-mix(in srgb, var(--c-cf) 30%, transparent); color: var(--vscode-editor-foreground); }
+.arr.u { width: 22px; background: transparent; box-shadow: none; color: var(--muted); opacity: 0; }
+.arr.u svg { width: 14px; height: 14px; }
+.pane.center:hover .arr.u { opacity: 0.8; }
+.arr.u:hover { opacity: 1 !important; background: var(--hover); color: var(--vscode-editor-foreground); }
+
+/* 底部按钮 */
+.foot { height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-top: 1px solid var(--border); }
+.foot .spacer { flex: 1; }
+.foot .kb { color: var(--muted); font-size: 11.5px; margin-right: 4px; }
+.btn { height: 26px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font: inherit; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.btn.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.btn.primary:hover { background: var(--vscode-button-hoverBackground); }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--vscode-button-background) 60%, transparent); } 50% { box-shadow: 0 0 0 4px transparent; } }
+.btn.primary.go { animation: pulse 1.4s 2; }
+@keyframes fade { from { opacity: 0; } }
+
+/* 语法高亮（@lezer/highlight 的 classHighlighter） */
+.tok-keyword, .tok-bool, .tok-atom { color: var(--t-keyword); }
+.tok-string, .tok-string2 { color: var(--t-string); }
+.tok-number { color: var(--t-number); }
+.tok-comment { color: var(--t-comment); font-style: italic; }
+.tok-typeName, .tok-className, .tok-namespace { color: var(--t-type); }
+.tok-variableName.tok-definition, .tok-macroName { color: var(--t-func); }
+.tok-propertyName { color: var(--t-var); }
+.tok-meta { color: var(--t-meta); }
+.tok-heading { color: var(--t-keyword); font-weight: bold; }
+.tok-link, .tok-url { color: var(--t-string); text-decoration: underline; }
+.tok-labelName { color: var(--t-attr); }
+.tok-invalid { color: var(--c-cf); }

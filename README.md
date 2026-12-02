@@ -4,6 +4,7 @@ IDEA 风格的 Git，分两块：
 
 - **底部面板「Git Log」**：左边分支树，中间提交列表 + 分支图，右边变更文件和提交信息（和 IDEA 的 Git → Log 一样）。
 - **左侧活动栏「提交」**：未提交的改动，勾选要提交的文件，下面写提交信息，提交 / 提交并推送（和 IDEA 的 Commit 工具窗口一样）；工作区里有多个项目时先是项目总览，能直接拉取 / 推送 / 切分支，点一个项目再提交。
+- **解决冲突**：合并 / 变基 / 拣选出现冲突时，Conflicts 标签页列出冲突文件（和 IDEA 的 Conflicts 对话框一样），整文件取一边或打开**仿 IDEA 的三栏合并编辑器**逐块合并。
 
 ```
 ┌ 分支树 │ 过滤栏：文本或哈希 │ 分支 ▾ │ 作者 │ 日期 ▾ │ 路径                          仓库 ▾ ┐
@@ -36,9 +37,21 @@ IDEA 风格的 Git，分两块：
 - **勾选要提交的文件**：已跟踪的改动默认勾选，未跟踪的默认不勾；勾选状态在刷新之间保留。提交的是勾选文件在工作区里的内容，没勾选的文件原样留着——即使已经暂存了也不会被带进这次提交（`git commit --only`）。
 - **修订上次提交**：勾上后自动填入上次的提交信息；不勾文件时只改信息。旁边的按钮（提交图图标）一点就打开底部的 Git Log 面板，方便边看历史边写提交信息。
 - **提交并推送**：提交后弹窗确认推送目标（`推送 N 个提交到 origin/xxx？`）；分支还没有上游时推到 origin 同名分支并设为上游。被拒绝时提示原因（需要先拉取 / 修订过已推送的提交需要强制推送）。
-- **合并冲突**：解决完冲突后勾选文件再提交，会整体提交成合并提交（合并中 git 不允许只提交部分文件）；文件里还有冲突标记时拒绝提交。
+- **合并 / 变基进行中**：项目行变红、显示冲突数；项目下面一条横幅写着在做什么（「Merging develop into feature-x」「Rebasing … onto … · 2 of 5」），带 Resolve… / Skip Commit（变基）/ Abort。冲突文件在最上面的 Merge Conflicts 分组，悬停有 取你的 / 取他们的 / 合并 三个按钮，双击打开合并编辑器；已解决的文件可以 Reopen Conflict（`git checkout -m`，选错了能重来）。提交信息自动填 git 准备好的合并信息，按钮变成 Commit Merge（变基时是 Continue Rebase，拣选时是 Commit Cherry-pick），还有冲突时不能点；已跟踪的改动勾选框锁成全选（git 不允许合并时只提交一部分），Amend 隐藏。
 - **回滚**：悬停文件行（或分组行）右边有回滚按钮，右键也有；工具栏的回滚对选中的文件（没选中时对勾选的，只在聚焦的项目里）。都先弹窗确认，列出项目和文件。已跟踪的改动恢复成 HEAD 的版本，新增的文件只取消跟踪、文件留在磁盘上；未跟踪的新文件移到废纸篓（按钮写的是 Delete）。
 - 提交信息草稿每个项目各记一份，切走再切回来还在；⌘/Ctrl+Enter 提交；分隔条可以拖动调整信息区高度；钩子或推送的完整输出在「输出」面板的 Git Log 频道里。
+
+### 解决冲突
+
+- **什么时候出现**：在 Git Log 里 Merge into Current 出现冲突时，自动打开 **Conflicts** 标签页（IDEA 是自动弹对话框；VS Code 插件做不了独立窗口，标签页可以拖出去变成独立窗口）。在终端或 AI 里 `git merge / rebase / cherry-pick / revert` 产生的冲突也能认出来（看 `.git` 里的 `MERGE_HEAD`、`rebase-merge/`、`CHERRY_PICK_HEAD` 等），但只在 Commit 视图亮横幅，不主动打扰；随时可以点横幅的 Resolve… 或命令面板 `Git Log: Resolve Conflicts…` 打开。
+- **Conflicts 标签页**：顶上写着正在做什么；表格三列 Name / Yours (分支) / Theirs (分支)，写明每一边是 Modified、Added 还是 Deleted；右边 **Accept Yours / Accept Theirs**（整文件取一边，`git checkout --ours/--theirs` + `git add`，一边删了就 `git rm`）和 **Merge…**；支持多选、按目录分组、Abort。二进制文件和「一边改一边删」只能二选一。全部解决后显示「All conflicts resolved」，Go to Commit 直接把光标放进提交框。几个项目同时有冲突时顶上可以切换。
+- **变基时名字不叫 Yours / Theirs**：git 在变基时 ours 是上游、theirs 是你自己的提交，和直觉相反，所以界面上写 Upstream / Your Commit 和具体的分支、提交。
+- **三栏合并编辑器**（仿 IDEA）：左边你的、中间结果、右边他们的，左右只读、中间是真正的编辑器（CodeMirror 6：撤销、查找、多光标、Java / JS / TS / Vue / JSON / XML / YAML / SQL / Python / Go / Kotlin / Shell 等语法高亮，字体和颜色跟 VS Code）。
+  - 改动按块显示：新增绿、修改蓝、冲突红；块里真正改了的词再加深一档（可以切成只高亮整行）；左栏行号在右边、靠近中间，和 IDEA 一样；块之间有色带连到结果栏，三栏同步滚动（上下按块对齐、左右一起动）。
+  - 每块在自己那一栏里有 **»** / **«**（放进结果）和 **×**（忽略）两个按钮，一样大、隔开，不容易误点；冲突块两边都放 = 两边都保留（两边改的是不同的行时智能合并，否则先放的在前）。结果栏里处理过的块旁边有 **↶** 撤回。
+  - 顶部：↑ ↓（F7 / ⇧F7）在没处理的改动之间跳；Apply non-conflicting changes: Left / All / Right；魔法棒一键解决「两边改的是不同行」的简单冲突；空白处理（不忽略 / 忽略首尾 / 忽略全部）；剩几处改动、几个冲突。全部处理完出现绿色提示条。
+  - 底部 Accept Left / Accept Right（整个文件取一边并结束）、Cancel（有改动先问）、Apply（⌘↵，还有没处理的先问，保存后自动 `git add`，回到 Conflicts 列表）。换行符（CRLF）和文件末尾换行按原文件保留。
+  - 关掉标签页没法拦截（VS Code 不允许），没点 Apply 的改动不会写进文件，文件仍是冲突状态。
 
 ### 底部「Git Log」面板
 
@@ -131,7 +144,14 @@ npm run gen:icons      # 重新生成文件图标数据（改了 scripts/gen-fil
 | `src/changes.ts` | 未提交的改动：git status、勾选状态、文件监听刷新、HEAD ↔ 工作区 diff |
 | `src/commitView.ts` | 左侧提交视图的宿主端：改动快照、勾选、回滚、提交 / 修订 / 推送确认与错误提示，项目行上的拉取 / 推送 / fetch / 切分支、全部更新 |
 | `src/gitTask.ts` | Git Log 面板和提交视图共用：git 操作的进度和出错提示、推送前确认、常见报错翻成人话 |
-| `src/webview/commit.ts` | 提交视图界面：改动列表、勾选、分组、右键菜单、提交信息区 |
+| `src/webview/commit.ts` | 提交视图界面：改动列表、勾选、分组、右键菜单、提交信息区、合并 / 变基横幅 |
+| `src/conflicts.ts` | 冲突相关的 git 操作：认出合并 / 变基 / 拣选 / 还原、列冲突文件、取一边、重新打开冲突、放弃、继续 / 跳过变基 |
+| `src/conflictsPanel.ts` | Conflicts 标签页的宿主端，也负责打开合并编辑器、Abort / Skip / Continue Rebase |
+| `src/mergeEditor.ts` | 三栏合并编辑器的宿主端：读三个版本、保存结果并 git add、整文件取一边 |
+| `src/webview/conflicts.ts` | Conflicts 标签页界面 |
+| `src/webview/merge.ts` | 三栏合并编辑器界面（CodeMirror 6）：按块应用 / 忽略 / 撤回、色带、同步滚动、改动词高亮、魔法棒 |
+| `src/shared/merge3.ts` | 三方比较（Myers 按行比较 + 和 git 一样的冲突划分、简单冲突的智能合并），宿主、界面、单元测试共用 |
+| `src/shared/opText.ts` | 合并 / 变基 / 拣选 / 还原时界面上的文字（两边叫什么、按钮叫什么） |
 | `src/webview/menu.ts` | 自绘的下拉 / 弹出菜单（Git Log 面板和提交视图共用） |
 | `src/webview/dom.ts` | 三个页面共用的 DOM 小工具和线框图标 |
 | `src/webview/fileIcons.ts` | 按文件名 / 扩展名 / 目录名挑图标；数据 `fileIconData.ts` 由 `scripts/gen-file-icons.js` 生成 |
@@ -160,5 +180,5 @@ npm run gen:icons      # 重新生成文件图标数据（改了 scripts/gen-fil
 
 ## 第三方
 
-文件图标取自 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)（MIT），许可见 `THIRD_PARTY_NOTICES.md`。
+文件图标取自 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)（MIT），合并编辑器用的是 [CodeMirror 6](https://codemirror.net/)（MIT），许可见 `THIRD_PARTY_NOTICES.md`。
 图标数据由 `npm run gen:icons` 从 `node_modules/material-icon-theme` 里挑常用的类型生成到 `src/webview/fileIconData.ts`（整包 1256 个 SVG / 5MB，不能全塞进 webview）；想加新类型就改 `scripts/gen-file-icons.js` 里的扩展名 / 文件名 / 目录名列表再运行。

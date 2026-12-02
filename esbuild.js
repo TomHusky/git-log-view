@@ -34,8 +34,8 @@ const extensionConfig = {
 
 /** webview（浏览器 / IIFE）。 */
 const webviewConfig = {
-  // Git Log 面板 -> dist/webview.js；左侧提交信息框 -> dist/commit.js
-  entryPoints: { webview: "src/webview/main.ts", commit: "src/webview/commit.ts" },
+  // Git Log 面板 -> dist/webview.js；左侧提交视图 -> dist/commit.js；Conflicts 标签页 -> dist/conflicts.js；三栏合并编辑器 -> dist/merge.js
+  entryPoints: { webview: "src/webview/main.ts", commit: "src/webview/commit.ts", conflicts: "src/webview/conflicts.ts", merge: "src/webview/merge.ts" },
   bundle: true,
   format: "iife",
   platform: "browser",

@@ -4,13 +4,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { runTests } from "@vscode/test-electron";
-import { makeBulkRepo, makeBusyRepo, makeFixtureRepo, makeUpdateRemote, tmpDir } from "./fixture";
+import { makeBulkRepo, makeBusyRepo, makeConflictRepo, makeFixtureRepo, makeUpdateRemote, tmpDir } from "./fixture";
 
 async function main(): Promise<void> {
   const base = tmpDir("glv-e2e-");
   const fx = makeFixtureRepo(path.join(base, "alpha"));
   const bulk = path.join(base, "bulk");
   makeBulkRepo(bulk, 1000);
+  // 合并冲突用的仓库
+  const game = path.join(base, "game-server");
+  makeConflictRepo(game);
   // 截图时再加一个分支多、来回合并的仓库，看真实效果
   const busy = process.env.SHOT_DIR ? path.join(base, "funny-games") : "";
   if (busy) makeBusyRepo(busy);
@@ -20,7 +23,7 @@ async function main(): Promise<void> {
   const newer = makeUpdateRemote(mk(path.join(base, "update-newer")), "99.0.0");
   const same = makeUpdateRemote(mk(path.join(base, "update-same")), current);
   const workspace = path.join(base, "test.code-workspace");
-  const folders = [{ path: fx.root }, { path: bulk }, ...(busy ? [{ path: busy }] : [])];
+  const folders = [{ path: fx.root }, { path: bulk }, { path: game }, ...(busy ? [{ path: busy }] : [])];
   fs.writeFileSync(workspace, JSON.stringify({ folders }));
 
   const candidates = [process.env.VSCODE_PATH, "/Applications/Visual Studio Code.app/Contents/MacOS/Code"];
@@ -43,7 +46,7 @@ async function main(): Promise<void> {
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(__dirname, "e2e.suite.js"),
     extensionTestsEnv: {
-      GLV_FIXTURE: JSON.stringify({ ...fx, bulk, busy, update: { newer: newer.url, same: same.url, vsix: newer.vsix.toString("base64") } }),
+      GLV_FIXTURE: JSON.stringify({ ...fx, bulk, game, busy, update: { newer: newer.url, same: same.url, vsix: newer.vsix.toString("base64") } }),
       GLV_SHOT_DIR: shotDir ?? "",
       GLV_CDP_PORT: cdpPort,
       GLV_WIDE_SHOT: process.env.GLV_WIDE_SHOT ?? "",

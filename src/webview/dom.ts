@@ -43,7 +43,15 @@ export type IconName =
   | "branch"
   | "fetch"
   | "more"
-  | "caret";
+  | "caret"
+  | "arrowUp"
+  | "arrowDown"
+  | "wand"
+  | "warning"
+  | "merge"
+  | "yours"
+  | "theirs"
+  | "check";
 
 /** 一个圆（用 path 画，这样图标就只有 path 一种元素） */
 const circle = (cx: number, cy: number, r: number): string => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0 ${r} ${r} 0 1 0-${2 * r} 0`;
@@ -72,6 +80,15 @@ const ICONS: Record<IconName, string[]> = {
   fetch: ["M2.8 7A5.3 5.3 0 0 1 12.3 4.4", "M12.8 1.8v2.9H9.9", "M13.2 9A5.3 5.3 0 0 1 3.7 11.6", "M3.2 14.2v-2.9h2.9"],
   more: [circle(3.5, 8, 0.6), circle(8, 8, 0.6), circle(12.5, 8, 0.6)],
   caret: ["M4.5 6.5L8 10l3.5-3.5"],
+  arrowUp: ["M8 13V3", "M4 7l4-4 4 4"],
+  arrowDown: ["M8 3v10", "M4 9l4 4 4-4"],
+  wand: ["M2.5 13.5l8-8", "M9 4l1.5-1.5L12 4l-1.5 1.5", "M13 1.5v1.6", "M14.5 3h-1.6", "M13 7v1.4", "M7 1.5v1.4"],
+  warning: ["M8 1.8l6.6 12H1.4z", "M8 6.3v3.6", "M8 11.6v.2"],
+  merge: [circle(4.5, 3.5, 1.5), circle(4.5, 12.5, 1.5), circle(11.5, 10.5, 1.5), "M4.5 5v6", "M5.6 4.7c1.3 3 3.7 4.6 4.6 5"],
+  // 取你的 / 取他们的：箭头指向竖线
+  yours: ["M2.5 3v10", "M13.5 8h-9", "M8 4.5L4.5 8 8 11.5"],
+  theirs: ["M13.5 3v10", "M2.5 8h9", "M8 4.5l3.5 3.5L8 11.5"],
+  check: ["M3 8.5l3.2 3.2L13 4.8"],
   log: [circle(5.1, 3, 1.3), circle(5.1, 13, 1.3), circle(11.1, 6, 1.3), "M5.1 4.3v7.4", "M11.1 7.3c0 2.6-6 1.8-6 4.4"],
 };
 

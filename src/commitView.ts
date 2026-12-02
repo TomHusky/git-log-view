@@ -23,6 +23,7 @@ import {
   rollbackChanges,
   type PullResult,
 } from "./git";
+import type { ConflictsController } from "./conflictsPanel";
 import { confirmPush, explainPush, explainUpdate, reportGitError, runGitTask } from "./gitTask";
 import type { RepoManager } from "./repos";
 import type { Updater } from "./updater";
@@ -48,6 +49,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     /** 打开 Git Log 面板并切到这个仓库 */
     private readonly showInLog: (root: string) => Promise<void>,
     private readonly updater: Updater,
+    private readonly conflicts: ConflictsController,
   ) {
     this.disposables.push(
       model.onDidChange(() => this.pushSnapshot()),
@@ -85,6 +87,11 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     this.post({ type: "focus" });
   }
 
+  /** 聚焦某个项目并把光标放进提交信息框（Conflicts 页的 Go to Commit） */
+  focusRepo(root: string): void {
+    this.post({ type: "focusRepo", root });
+  }
+
   /** e2e 测试用：让界面执行一个动作并回报状态。 */
   testCommand(action: string, arg?: unknown, timeoutMs = 10000): Promise<unknown> {
     return new Promise((resolve, reject) => {
@@ -114,7 +121,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         behind: r.behind,
         busy: this.busyRoots.has(r.root),
         error: r.error,
-        changes: r.changes.map((c) => ({ ...c, checked: this.model.isChecked(r.root, c) })),
+        changes: r.changes.map((c) => ({ ...c, checked: this.model.isChecked(r.root, c), locked: this.model.isLocked(r.root, c) || undefined })),
+        op: r.op,
+        conflicts: r.conflicts,
       })),
     };
   }
@@ -227,6 +236,17 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         );
         break;
       }
+      case "opAction":
+        if (m.action === "resolve") await this.conflicts.openConflicts(m.root);
+        else if (m.action === "abort") await this.conflicts.abort(m.root);
+        else await this.conflicts.skip(m.root);
+        break;
+      case "conflictAction":
+        if (m.action === "ours" || m.action === "theirs") await this.conflicts.accept(m.root, m.paths, m.action);
+        else if (m.action === "merge") {
+          if (m.paths[0]) await this.conflicts.openMerge(m.root, m.paths[0]);
+        } else await this.conflicts.reopen(m.root, m.paths);
+        break;
       case "testReport":
         this.testWaiter?.(m.report);
         this.testWaiter = undefined;
@@ -430,6 +450,34 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     if (!message.trim()) {
       void vscode.window.showWarningMessage("Enter a commit message");
       return false;
+    }
+    // 还有没解决的冲突：先去解决
+    const inScope = this.model.list().filter((r) => !scope || scope.includes(r.root));
+    const unresolved = inScope.find((r) => r.conflicts.length);
+    if (unresolved) {
+      void vscode.window.showWarningMessage(`${unresolved.label}: resolve ${unresolved.conflicts.length} conflict${unresolved.conflicts.length === 1 ? "" : "s"} first`);
+      await this.conflicts.openConflicts(unresolved.root);
+      return false;
+    }
+    // 变基停在这里：不是提交，而是继续变基（用这条信息）
+    const rebasing = inScope.filter((r) => r.op?.kind === "rebase");
+    if (rebasing.length) {
+      if (inScope.length > 1) {
+        void vscode.window.showWarningMessage(`${rebasing[0].label} is being rebased: select only that project to continue the rebase`);
+        return false;
+      }
+      this.busy = true;
+      this.pushSnapshot();
+      let ok = false;
+      try {
+        ok = await this.conflicts.continueRebase(rebasing[0].root, message);
+      } finally {
+        this.busy = false;
+        await this.model.refresh();
+        this.pushSnapshot();
+      }
+      if (ok) this.post({ type: "committed" });
+      return ok;
     }
     if (!selected.size) {
       if (!amend) {

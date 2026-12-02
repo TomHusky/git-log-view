@@ -38,6 +38,8 @@ import {
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import * as http from "node:http";
 import { maybeWelcome } from "../src/welcome";
+import { diffLines, merge3, splitLines, type Hunk } from "../src/shared/merge3";
+import { abortOperation, acceptSide, continueRebase, getOperation, inCommitOperation, listConflicts, readMergeInput, reopenConflict, saveResolved } from "../src/conflicts";
 import { downloadVsix, fetchRemoteVersion, githubRepo, gitUrls, isNewer, parseVersion, readRemoteFile } from "../src/update";
 import { fileIconName, folderIconName } from "../src/webview/fileIcons";
 import { ICON_SVG } from "../src/webview/fileIconData";
@@ -789,4 +791,193 @@ test("welcome：第一次打开视图，之后不再；关掉设置不打开也�
   const st2 = { get: <T>(k: string) => s2.get(k) as T | undefined, update: async (k: string, v: unknown) => void s2.set(k, v) };
   await assert.rejects(maybeWelcome(st2, true, async () => Promise.reject(new Error("x"))));
   assert.equal(await maybeWelcome(st2, true, open), false);
+});
+
+// ------------------------------------------------------------------ 三方合并的比较
+
+test("按行比较：Myers 结果套回去等于新文本；随机文本也一样", () => {
+  const apply = (a: string[], b: string[], hs: Hunk[]): string[] => {
+    const out: string[] = [];
+    let pos = 0;
+    for (const h of hs) {
+      assert.ok(h.baseStart >= pos, "改动块要按顺序、不重叠");
+      out.push(...a.slice(pos, h.baseStart), ...b.slice(h.start, h.end));
+      pos = h.baseEnd;
+    }
+    return [...out, ...a.slice(pos)];
+  };
+  assert.deepEqual(diffLines(["a", "b", "c"], ["a", "b", "c"]), []);
+  assert.deepEqual(diffLines(["a", "b", "c"], ["a", "x", "c"]), [{ baseStart: 1, baseEnd: 2, start: 1, end: 2 }]);
+  assert.deepEqual(diffLines([], ["x"]), [{ baseStart: 0, baseEnd: 0, start: 0, end: 1 }]);
+  // 在空行前插入「import + 空行」：是一整块插入，不是拆成两处
+  assert.deepEqual(diffLines(["pkg", "", "/**"], ["pkg", "import X;", "", "", "/**"]), [{ baseStart: 1, baseEnd: 1, start: 1, end: 3 }]);
+  let seed = 7;
+  const rnd = (n: number): number => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+  for (let t = 0; t < 300; t++) {
+    const a = Array.from({ length: rnd(30) }, () => "abcde"[rnd(5)]);
+    const b = Array.from({ length: rnd(30) }, () => "abcde"[rnd(5)]);
+    const hs = diffLines(a, b);
+    assert.deepEqual(apply(a, b, hs), b, `第 ${t} 组`);
+    // 改动块之间至少隔一行相同的（不会出现紧挨着的两块）
+    for (let k = 1; k < hs.length; k++) assert.ok(hs[k].baseStart > hs[k - 1].baseEnd);
+  }
+});
+
+test("三方合并切块：只有你改 / 只有他们改 / 两边一样 / 冲突；不同行的冲突是简单冲突，能两边都保留", () => {
+  const base = ["package a;", "", "enum E {", "  PRO(1),", "  RENT(2),", "  ;", "  String name;", "}"];
+  const ours = ["package a;", "import X;", "", "enum E {", "  PRO(9),", "  RENT(2),", "  MERCHANT(3),", "  ;", "  String name;", "}"];
+  const theirs = ["package a;", "", "enum E {", "  PRO(1),", "  RENT(2),", "  LAUNCHER(4),", "  ;", "  String name;", "  Boolean virt;", "}"];
+  const cs = merge3(base, ours, theirs);
+  // PRO 那行只有你改了、和下面的插入隔着一行 RENT：不算冲突
+  assert.deepEqual(cs.map((c) => c.kind), ["L", "L", "C", "R"]);
+  assert.deepEqual(cs[0], { kind: "L", base: [1, 1], ours: [1, 2], theirs: [1, 1] });
+  assert.deepEqual(cs[1], { kind: "L", base: [3, 4], ours: [4, 5], theirs: [3, 4] });
+  // 两边都在 RENT 后面插了一行：同一位置插入，不是简单冲突
+  assert.deepEqual(cs[2], { kind: "C", base: [5, 5], ours: [6, 7], theirs: [5, 6], simple: false });
+  assert.deepEqual(cs[3], { kind: "R", base: [7, 7], ours: [9, 9], theirs: [8, 9] });
+
+  // 一边改 HOME、一边改 ORDER（紧挨着，git 算冲突），但不是同一行：简单冲突，两边都保留
+  const b2 = ["enum R {", '  HOME("/home"),', '  ORDER("/order"),', "}"];
+  const o2 = ["enum R {", '  HOME("/home"),', '  ORDER("/order/list"),', '  DIALOG("/dialog"),', "}"];
+  const t2 = ["enum R {", '  HOME("/index"),', '  ORDER("/order"),', "}"];
+  const c2 = merge3(b2, o2, t2);
+  assert.equal(c2.length, 1);
+  assert.equal(c2[0].kind, "C");
+  assert.equal(c2[0].simple, true);
+  assert.deepEqual(c2[0].combined, ['  HOME("/index"),', '  ORDER("/order/list"),', '  DIALOG("/dialog"),']);
+
+  // 两边改得一模一样
+  assert.deepEqual(merge3(["a", "b"], ["a", "B"], ["a", "B"]).map((c) => c.kind), ["B"]);
+  // 两边都是新文件（没有共同祖先）
+  const both = merge3([], ["x", "y"], ["x", "z"]);
+  assert.equal(both.length, 1);
+  assert.equal(both[0].kind, "C");
+  assert.equal(both[0].simple, false);
+  // 忽略空白：只改了缩进不算改动
+  assert.deepEqual(merge3(["  a", "b"], ["a", "b"], ["  a", "c"], "trim").map((c) => c.kind), ["R"]);
+  assert.deepEqual(merge3(["  a", "b"], ["a", "b"], ["  a", "c"]).map((c) => c.kind), ["C"]);
+});
+
+test("拆行：记住换行符和末尾换行", () => {
+  assert.deepEqual(splitLines("a\r\nb\r\n"), { lines: ["a", "b"], eol: "\r\n", finalNewline: true });
+  assert.deepEqual(splitLines("a\nb"), { lines: ["a", "b"], eol: "\n", finalNewline: false });
+  assert.deepEqual(splitLines(""), { lines: [], eol: "\n", finalNewline: false });
+});
+
+// ------------------------------------------------------------------ 冲突：合并 / 变基 / 拣选
+
+const gitc = (root: string, args: string[]): Promise<string> => git(root, args);
+
+test("合并冲突：认出正在合并谁、列出冲突文件（两边改了 / 一边删了 / 二进制）、整文件取一边、重新打开、保存合并结果、提交合并", async () => {
+  const root = workRepo();
+  fs.writeFileSync(path.join(root, "bin.dat"), Buffer.from([1, 0, 2]));
+  await gitc(root, ["add", "-A"]);
+  await gitc(root, ["commit", "-q", "-m", "bin"]);
+  await gitc(root, ["switch", "-q", "-c", "dev"]);
+  write(root, "a.txt", "a-dev\n");
+  await gitc(root, ["rm", "-q", "b.txt"]);
+  fs.writeFileSync(path.join(root, "bin.dat"), Buffer.from([1, 0, 3]));
+  write(root, "dir/c.txt", "c1\nc-dev\n");
+  await gitc(root, ["commit", "-q", "-am", "dev work"]);
+  await gitc(root, ["switch", "-q", "main"]);
+  write(root, "a.txt", "a-main\n");
+  write(root, "b.txt", "b-main\n");
+  fs.writeFileSync(path.join(root, "bin.dat"), Buffer.from([1, 0, 4]));
+  await gitc(root, ["commit", "-q", "-am", "main work"]);
+
+  assert.equal(await getOperation(root), null);
+  assert.equal(await mergeIntoCurrent(root, "refs/heads/dev"), "conflict");
+  const op = await getOperation(root);
+  assert.equal(op?.kind, "merge");
+  assert.equal(op?.branch, "main");
+  assert.equal(op?.other, "dev");
+  assert.equal(op?.message, "Merge branch 'dev'");
+  assert.ok(await inCommitOperation(root));
+  assert.deepEqual(await listConflicts(root), [
+    { path: "a.txt", yours: "Modified", theirs: "Modified", binary: false },
+    { path: "b.txt", yours: "Modified", theirs: "Deleted", binary: false },
+    { path: "bin.dat", yours: "Modified", theirs: "Modified", binary: true },
+  ]);
+  const input = await readMergeInput(root, "a.txt");
+  assert.deepEqual(input, { base: "a1\n", ours: "a-main\n", theirs: "a-dev\n", binary: false });
+  assert.deepEqual(await readMergeInput(root, "b.txt"), { base: "b1\n", ours: "b-main\n", theirs: null, binary: false });
+  assert.equal(await readMergeInput(root, "dir/c.txt"), null, "自动合并成功的文件不在冲突里");
+
+  // 整文件取一边：b.txt 取他们的（删掉），bin.dat 取你的
+  await acceptSide(root, ["b.txt"], "theirs");
+  await acceptSide(root, ["bin.dat"], "ours");
+  assert.equal(fs.existsSync(path.join(root, "b.txt")), false);
+  assert.deepEqual([...fs.readFileSync(path.join(root, "bin.dat"))], [1, 0, 4]);
+  assert.deepEqual((await listConflicts(root)).map((c) => c.path), ["a.txt"]);
+  assert.deepEqual((await getOperation(root))?.reopenable, ["b.txt", "bin.dat"]);
+  // 后悔了：重新打开冲突
+  await reopenConflict(root, ["bin.dat"]);
+  assert.deepEqual((await listConflicts(root)).map((c) => c.path), ["a.txt", "bin.dat"]);
+  await acceptSide(root, ["bin.dat"], "theirs");
+  assert.deepEqual([...fs.readFileSync(path.join(root, "bin.dat"))], [1, 0, 3]);
+
+  // 合并编辑器保存的结果
+  await saveResolved(root, "a.txt", "a-main\na-dev\n");
+  assert.deepEqual(await listConflicts(root), []);
+  const st = await getStatus(root);
+  assert.ok(!st.some((c) => c.status === "U"));
+  // 提交合并：两个父提交，合并状态结束
+  await commitChanges(root, { message: op!.message, changes: st, amend: false });
+  assert.equal(await getOperation(root), null);
+  assert.equal((await gitc(root, ["rev-list", "--parents", "-1", "HEAD"])).trim().split(" ").length, 3);
+  assert.equal(read(root, "a.txt"), "a-main\na-dev\n");
+  assert.equal(read(root, "dir/c.txt"), "c1\nc-dev\n");
+
+  // 放弃合并：回到合并前
+  await gitc(root, ["switch", "-q", "-c", "other", "HEAD~1"]);
+  write(root, "a.txt", "a-other\n");
+  await gitc(root, ["commit", "-q", "-am", "other"]);
+  assert.equal(await mergeIntoCurrent(root, "refs/heads/dev"), "conflict");
+  await abortOperation(root, "merge");
+  assert.equal(await getOperation(root), null);
+  assert.deepEqual(await getStatus(root), []);
+});
+
+test("变基冲突：认出变基到谁、第几个提交；解决后用改过的信息继续；拣选冲突提交后结束", async () => {
+  const root = workRepo();
+  await gitc(root, ["switch", "-q", "-c", "feature"]);
+  write(root, "b.txt", "b-feature\n");
+  await gitc(root, ["commit", "-q", "-am", "feature one"]);
+  write(root, "a.txt", "a-feature\n");
+  await gitc(root, ["commit", "-q", "-am", "feature two"]);
+  await gitc(root, ["switch", "-q", "main"]);
+  write(root, "a.txt", "a-main\n");
+  await gitc(root, ["commit", "-q", "-am", "main change"]);
+  await gitc(root, ["switch", "-q", "feature"]);
+  await assert.rejects(gitc(root, ["-c", "core.editor=true", "rebase", "main"]));
+  const op = await getOperation(root);
+  assert.equal(op?.kind, "rebase");
+  assert.equal(op?.branch, "feature");
+  assert.equal(op?.other, "main");
+  assert.equal(op?.step, 2);
+  assert.equal(op?.total, 2);
+  assert.equal(op?.commit?.subject, "feature two");
+  assert.equal(op?.message, "feature two");
+  assert.equal(await inCommitOperation(root), false, "变基不是用提交结束，而是继续");
+  await acceptSide(root, ["a.txt"], "theirs");
+  assert.equal(await continueRebase(root, "feature two (resolved)"), "done");
+  assert.equal(await getOperation(root), null);
+  assert.equal((await gitc(root, ["log", "-1", "--format=%s"])).trim(), "feature two (resolved)");
+  assert.equal(read(root, "a.txt"), "a-feature\n");
+  assert.equal((await gitc(root, ["rev-parse", "HEAD~2"])).trim(), (await gitc(root, ["rev-parse", "main"])).trim());
+
+  // 拣选：把 main 的改动拣到另一个改过 a.txt 的分支上
+  await gitc(root, ["switch", "-q", "-c", "pick", "main~1"]);
+  write(root, "a.txt", "a-pick\n");
+  await gitc(root, ["commit", "-q", "-am", "pick base"]);
+  await assert.rejects(gitc(root, ["cherry-pick", "main"]));
+  const pick = await getOperation(root);
+  assert.equal(pick?.kind, "cherry-pick");
+  assert.equal(pick?.commit?.subject, "main change");
+  assert.ok(pick?.message.startsWith("main change"));
+  assert.ok(await inCommitOperation(root));
+  await saveResolved(root, "a.txt", "a-pick\na-main\n");
+  await commitChanges(root, { message: pick!.message, changes: await getStatus(root), amend: false });
+  assert.equal(await getOperation(root), null);
+  assert.equal((await gitc(root, ["log", "-1", "--format=%s"])).trim(), "main change");
 });

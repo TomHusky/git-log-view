@@ -289,3 +289,82 @@ export function makeUpdateRemote(base: string, version: string): { url: string; 
   run(["push", "-q", bare, "main"], work);
   return { url: `file://${bare}`, vsix };
 }
+
+/** 冲突用的文件内容（和设计稿里一样的 Java 枚举） */
+export const CONFLICT_FILES = {
+  enumBase: [
+    "package com.game.enums;",
+    "",
+    "/**",
+    " * 游戏包名",
+    " */",
+    "public enum AppPackageEnum {",
+    "",
+    '    PRO("com.demo.pro", "https://cdn.example.com/apk/pro.apk"),',
+    '    RENT("com.demo.rent", "https://cdn.example.com/apk/rent.apk"),',
+    "    ;",
+    "",
+    "    private String packageName;",
+    "    private String downloadUrl;",
+    "    private Integer appType;",
+    "",
+    "    public String getPackageName() {",
+    "        return packageName;",
+    "    }",
+    "}",
+  ],
+  routeBase: ["package com.game.enums;", "", "public enum RouteEnum {", "", '    HOME("/home"),', '    ORDER("/order"),', "    ;", "", "    private final String path;", "}"],
+};
+
+/**
+ * 冲突演示仓库 game-server：feature-dialog 和 develop 都从 main 分出来，
+ * 把 develop 合并进 feature-dialog 会有 3 个冲突（两个 Java 文件两边都改了、LegacyRoute.java 一边改一边删），
+ * 另外 UserService.java、application.yml 会自动合并成功。当前在 feature-dialog。
+ */
+export function makeConflictRepo(root: string): void {
+  fs.mkdirSync(path.join(root, "src/main/java/com/game/enums"), { recursive: true });
+  fs.mkdirSync(path.join(root, "src/main/java/com/game/route"), { recursive: true });
+  fs.mkdirSync(path.join(root, "src/main/java/com/game/service"), { recursive: true });
+  fs.mkdirSync(path.join(root, "src/main/resources"), { recursive: true });
+  const env = { ...makeEnv(path.dirname(root)), GIT_AUTHOR_NAME: "Alice", GIT_AUTHOR_EMAIL: "alice@example.com", GIT_COMMITTER_NAME: "Alice", GIT_COMMITTER_EMAIL: "alice@example.com" };
+  const run = (...args: string[]): void => void execFileSync("git", args, { cwd: root, env });
+  const w = (rel: string, lines: string[]): void => fs.writeFileSync(path.join(root, rel), lines.join("\n") + "\n");
+  const E = "src/main/java/com/game/enums/AppPackageEnum.java";
+  const R = "src/main/java/com/game/enums/RouteEnum.java";
+  const L = "src/main/java/com/game/route/LegacyRoute.java";
+  const U = "src/main/java/com/game/service/UserService.java";
+  const Y = "src/main/resources/application.yml";
+  const { enumBase, routeBase } = CONFLICT_FILES;
+  run("init", "-q", "-b", "main");
+  run("config", "user.name", "Alice");
+  run("config", "user.email", "alice@example.com");
+  w(E, enumBase);
+  w(R, routeBase);
+  w(L, ["package com.game.route;", "", "public class LegacyRoute {", "}"]);
+  w(U, ["package com.game.service;", "", "public class UserService {", "    // users", "", "    // orders", "}"]);
+  w(Y, ["server:", "  port: 8080", "spring:", "  profiles: dev"]);
+  run("add", "-A");
+  run("commit", "-q", "-m", "init");
+  run("switch", "-q", "-c", "develop");
+  const dev = [...enumBase];
+  dev.splice(9, 0, '    LAUNCHER("com.demo.launcher", "https://cdn.example.com/launch/launcher.apk"),');
+  dev.splice(15, 0, "    private Boolean supportVirtual;");
+  w(E, dev);
+  w(R, routeBase.map((l) => l.replace('"/home"', '"/index"')));
+  fs.rmSync(path.join(root, L));
+  w(U, ["package com.game.service;", "", "public class UserService {", "    // users from develop", "", "    // orders", "}"]);
+  w(Y, ["server:", "  port: 8080", "spring:", "  profiles: test"]);
+  run("add", "-A");
+  run("commit", "-q", "-m", "develop work");
+  run("switch", "-q", "-c", "feature-dialog", "main");
+  const feat = [...enumBase];
+  feat.splice(1, 0, "import com.game.common.exception.BusinessException;", "");
+  feat[9] = feat[9].replace("apk/pro.apk", "apk/v2/pro.apk");
+  feat.splice(11, 0, '    MERCHANT("com.demo.merchant", "https://cdn.example.com/apk/merchant.apk"),');
+  w(E, feat);
+  w(R, routeBase.flatMap((l) => (l.includes('"/order"') ? ['    ORDER("/order/list"),', '    DIALOG("/dialog"),'] : [l])));
+  w(L, ["package com.game.route;", "", "public class LegacyRoute {", "    // dialog", "}"]);
+  w(U, ["package com.game.service;", "", "public class UserService {", "    // users", "", "    // orders for dialog", "}"]);
+  run("add", "-A");
+  run("commit", "-q", "-m", "dialog work");
+}

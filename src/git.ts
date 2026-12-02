@@ -93,7 +93,7 @@ export async function git(cwd: string, args: string[], opts?: GitOptions): Promi
 }
 
 /** 失败时返回 null（用于「可能不存在」的查询）。 */
-async function gitOrNull(cwd: string, args: string[]): Promise<string | null> {
+export async function gitOrNull(cwd: string, args: string[]): Promise<string | null> {
   try {
     return await git(cwd, args);
   } catch {
@@ -474,8 +474,11 @@ export async function commitChanges(
   if (!paths.length && !opts.amend) throw new GitError("No files selected to commit", "", null);
   if (!opts.message.trim()) throw new GitError("Commit message is empty", "", null);
 
-  // 合并进行中：git 不允许只提交部分文件（partial commit），勾选的文件（含解决完的冲突）加进暂存区后整体提交成合并提交
-  const merging = !!(await gitOrNull(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]))?.trim();
+  // 合并 / 拣选 / 还原进行中：git 不允许只提交部分文件（partial commit），勾选的文件（含解决完的冲突）加进暂存区后整体提交
+  let merging = false;
+  for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+    if ((await gitOrNull(root, ["rev-parse", "-q", "--verify", ref]))?.trim()) merging = true;
+  }
   if (merging) {
     if (opts.amend) throw new GitError("Cannot amend while a merge is in progress", "", null);
     for (const c of opts.changes.filter((x) => x.status === "U")) {
@@ -497,8 +500,10 @@ export async function commitChanges(
   try {
     fs.writeFileSync(msgFile, opts.message);
     if (merging) {
-      if (paths.length) {
-        await git(root, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: paths.join("\0"), env: LITERAL });
+      // 已跟踪的改动全部带上（含解决冲突时删掉的文件——它们已经不在暂存区里，按路径 add 会报 pathspec 不匹配），勾选的新文件也加进去
+      await git(root, ["add", "-u"]);
+      if (untracked.length) {
+        await git(root, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: untracked.join("\0"), env: LITERAL });
       }
       await git(root, ["commit", "--cleanup=whitespace", "-F", msgFile]);
       return (await git(root, ["rev-parse", "HEAD"])).trim();
@@ -646,8 +651,10 @@ export async function deleteTag(root: string, name: string): Promise<void> {
 
 /** 把某个分支 / 标签合并到当前分支；有冲突时返回 "conflict"（合并停在一半，冲突在左边「提交」视图里解决） */
 export async function mergeIntoCurrent(root: string, rev: string): Promise<"ok" | "conflict"> {
+  // 用短名字合并：合并信息才是「Merge branch 'dev'」而不是「Merge branch 'refs/heads/dev'」
+  const short = rev.replace(/^refs\/(heads|remotes)\//, "");
   try {
-    await git(root, ["merge", "--no-edit", rev]);
+    await git(root, ["merge", "--no-edit", short]);
     return "ok";
   } catch (e) {
     if (await gitOrNull(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])) return "conflict";

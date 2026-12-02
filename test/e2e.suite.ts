@@ -129,7 +129,7 @@ async function screenshot(name: string): Promise<void> {
 const DEFAULT_QUERY = { branch: BRANCH_ALL, author: "", search: "", path: "", follow: false, since: "" };
 
 export async function run(): Promise<void> {
-  const fx = JSON.parse(process.env.GLV_FIXTURE!) as Fixture & { bulk: string; busy: string; update: { newer: string; same: string; vsix: string } };
+  const fx = JSON.parse(process.env.GLV_FIXTURE!) as Fixture & { bulk: string; game: string; busy: string; update: { newer: string; same: string; vsix: string } };
   const ext = vscode.extensions.getExtension<GitLogViewApi>("local.git-log-view");
   assert.ok(ext, "扩展没加载");
   const api = await ext.activate();
@@ -838,6 +838,177 @@ export async function run(): Promise<void> {
       sh(fx.bulk, "remote", "remove", "origin");
       await api.changes.refresh();
     }
+  });
+
+  await step("合并冲突：Commit 视图横幅、Conflicts 标签页（取一边 / 合并）、三栏合并编辑器（应用 / 追加 / 撤回 / 魔法棒 / Apply）、重新打开冲突、提交合并；变基冲突继续", async () => {
+    type CR = CommitReport & { banner: string[]; bannerButtons: string[]; locked: number; conflictActs: string[]; amendVisible: boolean; pushLabel: string; skipLabel: string };
+    interface ConflictsReport { head: string; columns: string[]; rows: string[]; selected: string[]; buttons: { ours: string; theirs: string; oursDisabled: boolean; mergeDisabled: boolean; hint: string }; done: string; abort: string }
+    interface MergeReport { counter: string; kinds: string[]; states: string[]; result: string; notice: string; arrows: { L: number; R: number; undo: number }; lineClasses: Record<string, string[]>; words: string[]; ribbons: { L: number; R: number }; heads: string[]; disabled: { wand: boolean; allA: boolean } }
+    const game = fx.game;
+    const sh = (...args: string[]): string => execFileSync("git", args, { cwd: game }).toString().trim();
+    const E = "src/main/java/com/game/enums/AppPackageEnum.java";
+    const R = "src/main/java/com/game/enums/RouteEnum.java";
+    const L = "src/main/java/com/game/route/LegacyRoute.java";
+    const cv = (action: string, arg?: unknown): Promise<CR> => api.commitView.testCommand(action, arg, 30000) as Promise<CR>;
+    const poll = async <T>(get: () => Promise<T>, pred: (r: T) => boolean, what: string, timeout = 20000): Promise<T> => {
+      const t0 = Date.now();
+      let r = await get();
+      while (!pred(r)) {
+        if (Date.now() - t0 > timeout) throw new Error(`等待超时：${what}\n最后状态：${JSON.stringify(r).slice(0, 1500)}`);
+        await sleep(200);
+        r = await get();
+      }
+      return r;
+    };
+    const cvUntil = (pred: (r: CR) => boolean, what: string): Promise<CR> => poll(() => cv("report"), pred, what);
+    const cf = (action: string, arg?: unknown): Promise<ConflictsReport> => api.conflicts.conflictsTest(action, arg, 20000) as Promise<ConflictsReport>;
+    const cfUntil = (pred: (r: ConflictsReport) => boolean, what: string): Promise<ConflictsReport> => poll(() => cf("report"), pred, what);
+    const mg = (rel: string, action: string, arg?: unknown): Promise<MergeReport> => api.conflicts.mergeTest(game, rel, action, arg) as Promise<MergeReport>;
+    const mergeOpen = (rel: string): Promise<boolean> => poll(async () => api.conflicts.hasMerge(game, rel), (x) => x, `${rel} 的合并编辑器打开`);
+
+    // 在终端里合并：冲突
+    assert.throws(() => sh("merge", "develop"));
+    await api.changes.refresh();
+    await cv("focus", game);
+    let r = await cvUntil((x) => x.banner.length > 0, "Commit 视图出现合并横幅");
+    assert.match(r.banner[0], /^Merging develop into feature-dialog \/ 3 conflicts to resolve$/);
+    assert.deepEqual(r.bannerButtons, ["Resolve…", "Abort"]);
+    assert.ok(r.heads.some((h) => h.startsWith("game-server feature-dialog 3")), r.heads.join(" | "));
+    assert.equal(r.commitLabel, "Commit Merge");
+    assert.equal(r.pushLabel, "Commit Merge and Push");
+    assert.equal(r.commitDisabled, true, "还有冲突时不能提交");
+    assert.match(r.info ?? "", /^3 conflicts left · Resolve…$/);
+    assert.equal(r.message, "Merge branch 'develop' into feature-dialog", "提交信息自动填好");
+    assert.equal(r.amendVisible, false, "合并时不能修订");
+    assert.ok(r.locked >= 2, "自动合并好的文件勾选框锁住");
+    assert.ok(r.conflictActs.includes("AppPackageEnum.java:c-merge") && r.conflictActs.includes("LegacyRoute.java:c-ours") && !r.conflictActs.includes("LegacyRoute.java:c-merge"), r.conflictActs.join(" | "));
+
+    // 横幅上的 Resolve…：打开 Conflicts 标签页
+    await cv("banner", "resolve");
+    let c = await cfUntil((x) => x.rows.length === 3, "Conflicts 标签页列出 3 个文件");
+    if (process.env.GLV_SHOT_DIR) {
+      await sleep(800);
+      await screenshot("conflicts-dark");
+    }
+    assert.equal(c.head, "Merging branch develop into branch feature-dialog");
+    assert.deepEqual(c.columns, ["Name", "Yours (feature-dialog)", "Theirs (develop)"]);
+    assert.deepEqual(c.rows, [
+      "AppPackageEnum.javasrc/main/java/com/game/enums | Modified | Modified",
+      "RouteEnum.javasrc/main/java/com/game/enums | Modified | Modified",
+      "LegacyRoute.javasrc/main/java/com/game/route | Modified | Deleted",
+    ]);
+    assert.equal(c.abort, "Abort Merge…");
+    // 一边删了的文件：不能合并，只能取一边；取他们的 = 删掉
+    c = await cf("select", [L]);
+    assert.equal(c.buttons.mergeDisabled, true);
+    assert.match(c.buttons.hint, /deleted on one side/);
+    await cf("theirs");
+    c = await cfUntil((x) => x.rows.length === 2, "LegacyRoute 解决后剩 2 个");
+    assert.equal(fs.existsSync(path.join(game, L)), false);
+
+    // RouteEnum：两边改的是不同行，魔法棒一键两边都保留
+    await cf("select", [R]);
+    await cf("merge");
+    await mergeOpen(R);
+    let m = await poll(() => mg(R, "report"), (x) => x.kinds.length > 0, "RouteEnum 合并编辑器加载");
+    assert.deepEqual(m.kinds, ["C*"]);
+    assert.equal(m.counter, "1 change. 1 conflict.");
+    assert.equal(m.disabled.wand, false);
+    assert.deepEqual(m.heads, ["Changes from feature-dialog", "Resultsrc/main/java/com/game/enums/RouteEnum.java", "Changes from develop"]);
+    assert.ok(m.words.includes("/list") && m.words.includes("index"), `改动的词单独高亮：${m.words.join(",")}`);
+    assert.ok(m.ribbons.L >= 1 && m.ribbons.R >= 1, "两边都有连线");
+    m = await mg(R, "wand");
+    assert.equal(m.counter, "All changes have been processed.");
+    assert.match(m.notice, /All changes have been processed\.Save changes and finish merging/);
+    assert.ok(m.result.includes('HOME("/index"),\n    ORDER("/order/list"),\n    DIALOG("/dialog"),'), m.result);
+    await mg(R, "apply-all-and-finish");
+    c = await cfUntil((x) => x.rows.length === 1, "RouteEnum 合并好后剩 1 个");
+    assert.equal(fs.readFileSync(path.join(game, R), "utf8"), m.result);
+    assert.equal(sh("diff", "--cached", "--name-only", "--diff-filter=U"), E, "RouteEnum 的合并结果已 git add，只剩 AppPackageEnum 没解决");
+
+    // 后悔了：Commit 视图里重新打开 RouteEnum 的冲突，再取他们的
+    r = await cvUntil((x) => x.conflictActs.some((a) => a === "RouteEnum.java:c-reopen") || x.rows.some((row) => row.includes("RouteEnum.java")), "RouteEnum 在已解决的文件里");
+    await cv("rowAct", { path: R, act: "c-reopen" });
+    r = await cvUntil((x) => x.conflictActs.includes("RouteEnum.java:c-theirs"), "RouteEnum 又成了冲突");
+    await cv("rowAct", { path: R, act: "c-theirs" });
+    r = await cvUntil((x) => !x.conflictActs.includes("RouteEnum.java:c-theirs") && x.conflictActs.includes("RouteEnum.java:c-reopen"), "RouteEnum 取了他们的（还能再重新打开）");
+    assert.match(fs.readFileSync(path.join(game, R), "utf8"), /HOME\("\/index"\)/);
+
+    // AppPackageEnum：两处只有你改、一处只有他们改、一处同一位置都插了一行（冲突）
+    await cf("select", [E]);
+    await cf("merge");
+    await mergeOpen(E);
+    m = await poll(() => mg(E, "report"), (x) => x.kinds.length > 0, "AppPackageEnum 合并编辑器加载");
+    assert.deepEqual(m.kinds, ["L", "L", "C", "R"]);
+    assert.equal(m.counter, "4 changes. 1 conflict.");
+    assert.deepEqual(m.arrows, { L: 3, R: 2, undo: 0 });
+    assert.ok(m.words.includes("v2/"), `PRO 那行只高亮 v2/：${m.words.join(",")}`);
+    if (process.env.GLV_SHOT_DIR) {
+      await mg(E, "next");
+      await sleep(600);
+      await screenshot("merge-editor-dark");
+      const cfg = vscode.workspace.getConfiguration("workbench");
+      await cfg.update("colorTheme", "Default Light Modern", vscode.ConfigurationTarget.Global);
+      await sleep(1500);
+      await screenshot("merge-editor-light");
+      await cfg.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
+      await sleep(1000);
+    }
+    // 先放左边（你的 MERCHANT），右边的箭头变成追加；再放右边（LAUNCHER）
+    m = await mg(E, "apply", { i: 2, side: "L" });
+    assert.equal(m.counter, "3 changes. 0 conflicts.");
+    m = await mg(E, "apply", { i: 2, side: "R" });
+    assert.ok(m.result.includes("MERCHANT") && m.result.indexOf("MERCHANT") < m.result.indexOf("LAUNCHER"), "追加：先左后右");
+    // 撤回这一块：回到没处理的样子
+    m = await mg(E, "undo", { i: 2 });
+    assert.equal(m.states[2], "pending");
+    assert.ok(!m.result.includes("MERCHANT") && !m.result.includes("LAUNCHER"));
+    m = await mg(E, "apply", { i: 2, side: "R" });
+    m = await mg(E, "apply", { i: 2, side: "L" });
+    assert.ok(m.result.indexOf("LAUNCHER") < m.result.indexOf("MERCHANT"), "先点右边就先右后左");
+    // 非冲突的一次全放进去；手动改一下结果
+    m = await mg(E, "allA");
+    assert.equal(m.counter, "All changes have been processed.");
+    m = await mg(E, "type", { text: "// merged\n" });
+    assert.ok(m.result.startsWith("// merged\npackage com.game.enums;\n") && m.result.includes("import com.game.common.exception.BusinessException;\n"), m.result.slice(0, 160));
+    await mg(E, "apply-all-and-finish");
+    c = await cfUntil((x) => x.done === "All conflicts resolved", "Conflicts 标签页显示全部解决");
+    const merged = fs.readFileSync(path.join(game, E), "utf8");
+    assert.ok(merged.includes("apk/v2/pro.apk") && merged.includes("supportVirtual") && merged.includes("LAUNCHER") && merged.includes("MERCHANT"), merged);
+    if (process.env.GLV_SHOT_DIR) {
+      await sleep(400);
+      await screenshot("conflicts-done-dark");
+    }
+
+    // Go to Commit：提交合并
+    await cf("goCommit");
+    r = await cvUntil((x) => x.banner[0]?.startsWith("Merging develop into feature-dialog / All conflicts resolved") && !x.commitDisabled, "可以提交合并");
+    await cv("clickCommit");
+    await poll(async () => sh("rev-list", "--parents", "-1", "HEAD").split(" ").length, (n) => n === 3, "生成了合并提交");
+    assert.equal(sh("log", "-1", "--format=%s"), "Merge branch 'develop' into feature-dialog");
+    r = await cvUntil((x) => !x.banner.length, "横幅消失");
+    assert.equal(r.message, "", "提交后信息框清空");
+    assert.equal(api.conflicts.conflictsOpen, false, "合并结束后 Conflicts 标签页自动关掉");
+
+    // 变基：冲突后取一边，Continue Rebase（用改过的信息）
+    sh("switch", "-q", "-c", "rb", "main");
+    fs.writeFileSync(path.join(game, "src/main/resources/application.yml"), "server:\n  port: 9090\n");
+    sh("commit", "-q", "-am", "rb port");
+    assert.throws(() => sh("-c", "core.editor=true", "rebase", "develop"));
+    await api.changes.refresh();
+    r = await cvUntil((x) => x.banner[0]?.startsWith("Rebasing rb onto develop"), "变基横幅");
+    assert.equal(r.commitLabel, "Continue Rebase");
+    assert.equal(r.skipLabel, "Skip Commit");
+    assert.equal(r.pushLabel, "");
+    assert.equal(r.message, "rb port");
+    await cv("rowAct", { path: "src/main/resources/application.yml", act: "c-theirs" });
+    r = await cvUntil((x) => !x.commitDisabled, "冲突解决后可以继续变基");
+    await cv("setMessage", "rb port (rebased)");
+    await cv("clickCommit");
+    await poll(async () => sh("log", "-1", "--format=%s"), (x) => x === "rb port (rebased)", "变基完成");
+    r = await cvUntil((x) => !x.banner.length, "变基横幅消失");
+    sh("switch", "-q", "feature-dialog");
+    await api.changes.refresh();
   });
 
   await step("检测新版本：有新版本时工具栏出现更新按钮，已是最新时消失；安装包能从发布仓库取下来", async () => {

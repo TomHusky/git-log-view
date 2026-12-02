@@ -5,7 +5,8 @@
 //         提交框上写着提交到哪；⌘ / Ctrl + 点可以同时聚焦几个项目一起提交。Esc 或「All projects」回到总览。
 // 只有一个项目时一直是聚焦状态。草稿（每个项目各一份）、分组方式、折叠、聚焦的项目都存在 webview 状态里。
 
-import type { ChangeRow, CommitSnapshot, CommitToHost, CommitToWebview, FileRef, RepoAction, RepoSnapshot } from "../shared/protocol";
+import { opText, PLAIN_TEXT, type Seg } from "../shared/opText";
+import type { ChangeRow, CommitSnapshot, CommitToHost, CommitToWebview, ConflictAction, FileRef, RepoAction, RepoSnapshot } from "../shared/protocol";
 import { el, icon, svgIcon, type IconName } from "./dom";
 import { fileIconEl, folderIconEl } from "./fileIcons";
 import { clickMenuItem, menuState, PopupMenu, type MenuItem } from "./menu";
@@ -33,6 +34,8 @@ interface Persist {
   msgHeight: number;
   /** 聚焦的项目（多个项目时） */
   focus: string[];
+  /** 合并 / 变基时自动填进去的信息：哪次操作填的、填的是什么（操作结束时没改过就清掉） */
+  opFilled: Record<string, { key: string; message: string }>;
 }
 const persist: Persist = {
   drafts: {},
@@ -42,6 +45,7 @@ const persist: Persist = {
   collapsed: [],
   msgHeight: 190,
   focus: [],
+  opFilled: {},
   ...((vsc.getState() as Partial<Persist> | undefined) ?? {}),
 };
 const save = (): void => vsc.setState(persist);
@@ -170,8 +174,11 @@ const info = el("div", "info");
 const buttons = el("div", "buttons");
 const commitBtn = el("button", "primary", "Commit");
 const pushBtn = el("button", "secondary", "Commit and Push");
+// 变基时：跳过当前提交
+const skipBtn = el("button", "secondary", "Skip Commit");
+skipBtn.hidden = true;
 commitBtn.title = `${isMac ? "⌘" : "Ctrl"}+Enter`;
-buttons.append(commitBtn, pushBtn);
+buttons.append(commitBtn, pushBtn, skipBtn);
 msgPane.append(target, amendRow, msg, info, buttons);
 msgFold.append(splitter, msgPane);
 msgWrap.appendChild(msgFold);
@@ -206,6 +213,8 @@ interface RowNode {
   root?: string;
   /** 被省略号截掉的文件数 */
   more?: number;
+  /** 合并 / 变基进行中：勾选框锁住 */
+  locked?: boolean;
 }
 
 const GROUPS: { id: string; label: string; test: (c: ChangeRow) => boolean }[] = [
@@ -243,6 +252,7 @@ function buildNodes(repo: RepoSnapshot): RowNode[] {
       checked: triState(list),
       collapsed: isCollapsed,
       root: repo.root,
+      locked: list.every((c) => c.locked),
     });
     if (isCollapsed) continue;
     if (persist.group === "flat") pushFlat(out, repo, list, depth + 1);
@@ -264,6 +274,7 @@ function fileNode(repo: RepoSnapshot, c: ChangeRow, depth: number, flat: boolean
     checked: c.checked ? 1 : 0,
     row: c,
     root: repo.root,
+    locked: c.locked,
   };
 }
 
@@ -317,6 +328,7 @@ function pushTree(out: RowNode[], repo: RepoSnapshot, list: ChangeRow[], depth: 
         checked: triState(files),
         collapsed: isCollapsed,
         root: repo.root,
+        locked: files.every((c) => c.locked),
       });
       if (!isCollapsed) walk(dir, depth + 1);
     }
@@ -385,6 +397,13 @@ function buildHead(r: RepoSnapshot, focused: boolean): Element[] {
   if (r.busy) badges.appendChild(el("span", "spin"));
   else {
     if (r.error) badges.appendChild(pill("err", "!", r.error));
+    const nc = r.conflicts?.length ?? 0;
+    if (nc) {
+      const p = el("span", "pill cfp");
+      p.title = `${plural(nc, "conflict")} — click the project, or use Resolve…`;
+      p.append(icon("warning"), el("span", "", String(nc)));
+      badges.appendChild(p);
+    }
     if (r.changes.length) badges.appendChild(pill("chg", String(r.changes.length), plural(r.changes.length, "uncommitted change")));
     if (r.behind) badges.appendChild(pill("down", `↓${r.behind}`, `${r.behind} behind ${r.upstream} — click to update`, "update"));
     if (r.ahead) badges.appendChild(pill("up", `↑${r.ahead}`, `${r.ahead} ahead of ${r.upstream} — click to push`, "push"));
@@ -414,6 +433,7 @@ function buildBody(r: RepoSnapshot): { els: HTMLElement[]; nodes: RowNode[] } {
     chip("log", "Log", "log"),
   );
   els.push(bar);
+  if (r.op || r.conflicts?.length) els.push(buildBanner(r));
   if (r.error) els.push(el("div", "note error", r.error));
   else if (!r.changes.length) {
     const n = el("div", "note clean");
@@ -423,6 +443,48 @@ function buildBody(r: RepoSnapshot): { els: HTMLElement[]; nodes: RowNode[] } {
   const ns = buildNodes(r);
   for (const n of ns) els.push(buildRow(n));
   return { els, nodes: ns };
+}
+
+const segs = (parts: Seg[]): Node[] => parts.map((p) => (typeof p === "string" ? document.createTextNode(p) : el("b", "", p.b)));
+const textOf = (r: RepoSnapshot) => (r.op ? opText(r.op) : PLAIN_TEXT);
+
+/** 合并 / 变基进行中的横幅：在做什么、还剩几个冲突、Resolve… / Skip / Abort */
+function buildBanner(r: RepoSnapshot): HTMLElement {
+  const t = textOf(r);
+  const nc = r.conflicts?.length ?? 0;
+  const b = el("div", `mbar${nc ? "" : " ok"}`);
+  const line = el("div", "t");
+  line.append(icon(nc ? "warning" : "check"), el("span"));
+  line.lastElementChild!.append(...segs(nc || r.op ? t.banner : ["All conflicts resolved"]));
+  b.appendChild(line);
+  if (t.sub) {
+    const sub = el("div", "s");
+    sub.append(...segs(t.sub));
+    b.appendChild(sub);
+  }
+  b.appendChild(
+    el(
+      "div",
+      "s",
+      nc
+        ? `${plural(nc, "conflict")} to resolve`
+        : r.op?.kind === "rebase"
+          ? "All conflicts resolved. Continue the rebase below."
+          : `All conflicts resolved. Commit to finish the ${t.what}.`,
+    ),
+  );
+  const bb = el("div", "bb");
+  const btn = (label: string, act: string, primary = false): HTMLElement => {
+    const x = el("button", `sbtn${primary ? " p" : ""}`, label);
+    x.type = "button";
+    x.dataset.op = act;
+    return x;
+  };
+  if (nc) bb.appendChild(btn("Resolve…", "resolve", true));
+  if (t.skip) bb.appendChild(btn(t.skip, "skip"));
+  if (r.op) bb.appendChild(btn("Abort", "abort"));
+  if (bb.childElementCount) b.appendChild(bb);
+  return b;
 }
 
 // ================================================================ 渲染
@@ -499,13 +561,48 @@ function render(): void {
     document.createTextNode(` ${withChanges} of ${snap.repos.length} have uncommitted changes${behind ? `, ${behind} behind remote` : ""}. `),
     el("span", "hint", `${isMac ? "⌘" : "Ctrl"}-click to commit several projects together.`),
   );
+  syncOpMessage();
   renderTarget();
   refreshState();
 }
 
+/** 聚焦的唯一一个项目正在合并 / 变基时返回它 */
+function opRepo(): RepoSnapshot | undefined {
+  const rs = focusedRepos();
+  return rs.length === 1 && rs[0].op ? rs[0] : undefined;
+}
+
+/** 合并 / 变基开始：信息框是空的就填上 git 准备好的信息；结束了：自动填的信息没改过就清掉 */
+function syncOpMessage(): void {
+  let changed = false;
+  for (const [root, f] of Object.entries(persist.opFilled)) {
+    if (repoOf(root)?.op) continue;
+    if (persist.drafts[root] === f.message) delete persist.drafts[root];
+    if (draftKey() === root && msg.value === f.message) msg.value = "";
+    delete persist.opFilled[root];
+    changed = true;
+  }
+  const r = opRepo();
+  if (r?.op) {
+    const k = `${r.op.kind}|${r.op.other}|${r.op.commit?.hash ?? ""}`;
+    const prev = persist.opFilled[r.root];
+    if (prev?.key !== k) {
+      if (!msg.value.trim() || msg.value === prev?.message) msg.value = r.op.message;
+      persist.opFilled[r.root] = { key: k, message: r.op.message };
+      changed = true;
+    }
+    if (amendChk.checked) {
+      amendChk.checked = false;
+      persist.amend = false;
+      changed = true;
+    }
+  }
+  if (changed) saveDraft();
+}
+
 /** 提交框顶上的「COMMIT TO」：一个项目时只写分支（项目名在上面高亮的那一行），几个项目时每个一行 */
 function renderTarget(): void {
-  const repos = focusedRepos().filter((r) => r.changes.length);
+  const repos = focusedRepos().filter((r) => r.changes.length || r.op);
   target.replaceChildren();
   if (!repos.length) return;
   target.appendChild(el("div", "lbl", "Commit to"));
@@ -513,9 +610,9 @@ function renderTarget(): void {
     const line = el("div", "t");
     if (repos.length > 1) line.append(icon("repo", "ricon"), el("span", "tname", r.label));
     const br = el("span", "tbr");
-    br.append(icon("branch"), el("span", "", r.branch ?? "detached HEAD"));
+    br.append(icon("branch"), el("span", "", r.op?.branch ?? r.branch ?? "detached HEAD"));
     const n = r.changes.filter((c) => c.checked).length;
-    line.append(br, el("span", "tcount", plural(n, "file")));
+    line.append(br, el("span", "tcount", r.op ? opText(r.op).target : plural(n, "file")));
     target.appendChild(line);
   }
 }
@@ -537,7 +634,13 @@ function buildRow(n: RowNode): HTMLElement {
   } else {
     r.appendChild(el("span", "twisty"));
   }
-  if (n.files.length) r.appendChild(checkbox(n.checked));
+  if (n.files.length) {
+    const cb = r.appendChild(checkbox(n.checked));
+    if (n.locked) {
+      cb.classList.add("lock");
+      cb.title = "Included: a merge commit must contain all changes";
+    }
+  }
   if (n.kind === "dir") r.appendChild(folderIconEl(n.label.split("/").pop() ?? n.label, !n.collapsed));
   if (n.kind === "file") {
     r.appendChild(fileIconEl(n.label));
@@ -552,18 +655,30 @@ function buildRow(n: RowNode): HTMLElement {
     d.title = n.dim;
     r.appendChild(d);
   } else r.appendChild(el("span", "tool-spacer"));
-  // 悬停出现的回滚按钮（冲突的文件不能回滚）
-  const statusOf = (f: FileRef): string | undefined => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.status;
-  const rollable = n.files.filter((f) => statusOf(f) !== "U");
-  if (rollable.length) {
-    const allNew = rollable.every((f) => statusOf(f) === "?");
-    const facts = el("span", "facts");
-    facts.appendChild(actBtn("rollback", n.kind === "file" ? (allNew ? "Delete…" : "Rollback…") : allNew ? "Delete All…" : "Rollback All…", "rollback-row"));
-    r.appendChild(facts);
+  // 悬停出现的按钮：冲突文件是 取你的 / 取他们的 / 合并；解决过的可以重新打开冲突；其它是回滚（合并进行中已跟踪的不能回滚）
+  const repo = n.root ? repoOf(n.root) : undefined;
+  const rowOf = (f: FileRef): ChangeRow | undefined => repoOf(f.root)?.changes.find((c) => c.path === f.path);
+  const facts = el("span", "facts");
+  if (n.kind === "file" && n.row!.status === "U" && repo) {
+    const t = textOf(repo);
+    const info = repo.conflicts?.find((c) => c.path === n.row!.path);
+    facts.append(actBtn("yours", `${t.acceptYours} (${t.yoursDetail})`, "c-ours"), actBtn("theirs", `${t.acceptTheirs} (${t.theirsDetail})`, "c-theirs"));
+    if (info && !info.binary && info.yours !== "Deleted" && info.theirs !== "Deleted") facts.appendChild(actBtn("merge", "Merge…", "c-merge"));
+  } else {
+    if (n.kind === "file" && repo?.op?.reopenable.includes(n.row!.path)) facts.appendChild(actBtn("rollback", "Reopen Conflict (undo the resolution)", "c-reopen"));
+    const rollable = n.files.filter((f) => {
+      const c = rowOf(f);
+      return c && c.status !== "U" && !c.locked;
+    });
+    if (rollable.length) {
+      const allNew = rollable.every((f) => rowOf(f)?.status === "?");
+      facts.appendChild(actBtn("rollback", n.kind === "file" ? (allNew ? "Delete…" : "Rollback…") : allNew ? "Delete All…" : "Rollback All…", "rollback-row"));
+    }
   }
+  if (facts.childElementCount) r.appendChild(facts);
   if (n.kind === "file") {
     const st = n.row!.status;
-    r.title = `${{ A: "Added", M: "Modified", D: "Deleted", R: "Renamed", T: "Type changed", U: "Conflict", "?": "Unversioned" }[st]}: ${n.row!.oldPath ? `${n.row!.oldPath} → ` : ""}${n.row!.path}\nDouble-click to show the diff`;
+    r.title = `${{ A: "Added", M: "Modified", D: "Deleted", R: "Renamed", T: "Type changed", U: "Conflict", "?": "Unversioned" }[st]}: ${n.row!.oldPath ? `${n.row!.oldPath} → ` : ""}${n.row!.path}\n${st === "U" ? "Double-click to merge" : "Double-click to show the diff"}`;
   }
   return r;
 }
@@ -585,15 +700,31 @@ function refreshState(): void {
   const withChanges = repos.filter((r) => r.changes.length).length;
   const several = withChanges > 1;
   const hasRepo = repos.length > 0;
+  const op = opRepo();
+  const t = op ? textOf(op) : null;
+  const conflicts = repos.reduce((n, r) => n + (r.conflicts?.length ?? 0), 0);
+  // 合并 / 变基进行中不能修订上一个提交
+  amendRow.hidden = repos.some((r) => r.op);
+  info.classList.toggle("warn", conflicts > 0);
   if (!hasRepo) info.textContent = "";
   else if (snap.busy) info.textContent = "Working…";
+  else if (conflicts) {
+    const link = el("a", "", "Resolve…");
+    link.dataset.op = "resolve";
+    info.replaceChildren(document.createTextNode(`${plural(conflicts, "conflict")} left · `), link);
+  } else if (op?.op?.kind === "rebase") info.textContent = `Continues the rebase with this message${op.op.step && op.op.total ? ` (${op.op.step} of ${op.op.total})` : ""}`;
+  else if (op) info.textContent = `${plural(total, "file")} · a ${t!.what} commit includes all changes`;
   else if (total === 0) info.textContent = amendChk.checked ? "No changes: amend will only edit the message" : "";
   else info.textContent = `${checked} of ${plural(total, "file")} checked${several ? " · one commit in each project" : ""}`;
-  const canCommit = hasRepo && !snap.busy && msg.value.trim() !== "" && (checked > 0 || amendChk.checked);
+  const canCommit = hasRepo && !snap.busy && msg.value.trim() !== "" && !conflicts && (checked > 0 || amendChk.checked || !!op);
   commitBtn.disabled = !canCommit;
   pushBtn.disabled = !canCommit;
-  commitBtn.textContent = amendChk.checked ? "Amend Commit" : "Commit";
-  pushBtn.textContent = amendChk.checked ? "Amend and Push" : "Commit and Push";
+  commitBtn.textContent = t ? t.finish : amendChk.checked ? "Amend Commit" : "Commit";
+  pushBtn.textContent = t?.finishPush ?? (amendChk.checked ? "Amend and Push" : "Commit and Push");
+  pushBtn.hidden = !!t && !t.finishPush;
+  skipBtn.hidden = !t?.skip;
+  if (t?.skip) skipBtn.textContent = t.skip;
+  skipBtn.disabled = snap.busy;
   msg.placeholder = several ? `Commit message (used for all ${withChanges} projects)` : "Commit Message";
   msg.disabled = snap.busy;
 }
@@ -694,7 +825,7 @@ function selectedFiles(): FileRef[] {
 function rollback(): void {
   let items = selectedFiles();
   if (!items.length) {
-    items = focusedRepos().flatMap((r) => r.changes.filter((c) => c.checked).map((c) => ({ root: r.root, path: c.path })));
+    items = focusedRepos().flatMap((r) => r.changes.filter((c) => c.checked && !c.locked).map((c) => ({ root: r.root, path: c.path })));
   }
   if (!items.length) return;
   send({ type: "rollback", items });
@@ -729,6 +860,9 @@ function openBranchMenu(root: string, current: string | null, local: string[], r
   }).open();
 }
 
+/** 行上的按钮（其余 data-act 是项目行的操作） */
+const ROW_ACTS = new Set(["rollback-row", "c-ours", "c-theirs", "c-merge", "c-reopen"]);
+
 const REPO_MENU: MenuItem[] = [
   { value: "update", label: "Update", hint: "pull" },
   { value: "push", label: "Push…" },
@@ -749,7 +883,12 @@ changesEl.addEventListener("click", (e) => {
   const head = t.closest<HTMLElement>(".rhead");
   const block = t.closest<HTMLElement>(".repo");
   const actEl = t.closest<HTMLElement>("[data-act]");
-  if (actEl && block && actEl.dataset.act !== "rollback-row") {
+  const opEl = t.closest<HTMLElement>("[data-op]");
+  if (opEl && block) {
+    send({ type: "opAction", root: block.dataset.root!, action: opEl.dataset.op as "resolve" | "abort" | "skip" });
+    return;
+  }
+  if (actEl && block && !ROW_ACTS.has(actEl.dataset.act!)) {
     repoAct(block.dataset.root!, actEl.dataset.act!, actEl);
     return;
   }
@@ -772,8 +911,12 @@ changesEl.addEventListener("click", (e) => {
     send({ type: "rollback", items: n.files });
     return;
   }
+  if (actEl?.dataset.act?.startsWith("c-")) {
+    send({ type: "conflictAction", root: n.root!, paths: n.files.map((f) => f.path), action: actEl.dataset.act.slice(2) as ConflictAction });
+    return;
+  }
   if (t.closest("[data-cb]")) {
-    if (n.files.length) setChecked(n.files, n.checked !== 1);
+    if (n.files.length && !n.locked) setChecked(n.files, n.checked !== 1);
     return;
   }
   if (n.kind === "file") {
@@ -787,8 +930,15 @@ changesEl.addEventListener("dblclick", (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>(".row.file");
   if (!row || (e.target as HTMLElement).closest("[data-cb], [data-act]")) return;
   const n = nodeByKey(row.dataset.key!);
-  if (n?.row) send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
+  if (n?.row) openRow(n);
 });
+
+/** 双击 / 回车：冲突文件打开合并编辑器，其它看差异 */
+function openRow(n: RowNode): void {
+  if (!n.row) return;
+  if (n.row.status === "U") send({ type: "conflictAction", root: n.root!, paths: [n.row.path], action: "merge" });
+  else send({ type: "openDiff", item: { root: n.root!, path: n.row.path } });
+}
 
 /** 在鼠标位置弹菜单：用一个 1×1 的隐形锚点 */
 function menuAt(x: number, y: number, items: MenuItem[], onPick: (v: string) => void): void {
@@ -815,20 +965,30 @@ changesEl.addEventListener("contextmenu", (e) => {
   const sel = selectedFiles();
   const single = sel.length === 1;
   const items: MenuItem[] = [];
-  if (single) {
+  const repo = repoOf(n.root!);
+  const t = repo ? textOf(repo) : PLAIN_TEXT;
+  const allConflicts = sel.every((f) => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.status === "U") && sel.every((f) => f.root === n.root);
+  if (allConflicts) {
+    if (single) items.push({ value: "c-merge", label: "Merge…", hint: "Enter" });
+    items.push({ value: "c-ours", label: t.acceptYours }, { value: "c-theirs", label: t.acceptTheirs, separator: single });
+    if (single) items.push({ value: "open", label: "Open File" });
+  } else if (single) {
+    if (repo?.op?.reopenable.includes(n.row.path)) items.push({ value: "c-reopen", label: "Reopen Conflict" });
     items.push({ value: "diff", label: "Show Diff", hint: "Enter" });
     if (n.row.status !== "D") items.push({ value: "open", label: "Open File" });
     items.push({ value: "history", label: "Show History" });
   }
-  items.push({ value: "check", label: sel.length > 1 ? `Check ${sel.length} Files` : "Check" });
-  items.push({ value: "uncheck", label: sel.length > 1 ? `Uncheck ${sel.length} Files` : "Uncheck" });
+  if (!allConflicts) items.push({ value: "check", label: sel.length > 1 ? `Check ${sel.length} Files` : "Check" });
+  if (!allConflicts && !sel.every((f) => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.locked)) items.push({ value: "uncheck", label: sel.length > 1 ? `Uncheck ${sel.length} Files` : "Uncheck" });
   const statuses = sel.map((f) => nodeByKey(keyOf(f.root, f.path))?.row?.status);
-  if (statuses.some((s) => s !== "U")) {
+  const rows = sel.map((f) => nodeByKey(keyOf(f.root, f.path))?.row);
+  if (rows.some((c) => c && c.status !== "U" && !c.locked)) {
     const allNew = statuses.every((s) => s === "?");
     items.push({ value: "rollback", label: `${allNew ? "Delete" : "Rollback"}${sel.length > 1 ? ` ${sel.length} Files` : ""}…` });
   }
   menuAt(e.clientX, e.clientY, items, (v) => {
-    if (v === "diff") send({ type: "openDiff", item: sel[0] });
+    if (v.startsWith("c-")) send({ type: "conflictAction", root: n.root!, paths: sel.map((f) => f.path), action: v.slice(2) as ConflictAction });
+    else if (v === "diff") send({ type: "openDiff", item: sel[0] });
     else if (v === "open") send({ type: "openFile", item: sel[0] });
     else if (v === "history") send({ type: "fileHistory", item: sel[0] });
     else if (v === "check") setChecked(sel, true);
@@ -855,7 +1015,8 @@ changesEl.addEventListener("keydown", (e) => {
   } else if (e.key === "Enter" && selected.size) {
     e.preventDefault();
     const f = selectedFiles()[0];
-    if (f) send({ type: "openDiff", item: f });
+    const node = f && nodeByKey(keyOf(f.root, f.path));
+    if (node) openRow(node);
   } else if (e.key === " " && selected.size) {
     e.preventDefault();
     const sel = selectedFiles();
@@ -918,6 +1079,14 @@ amendChk.addEventListener("change", () => {
   send({ type: "amendToggled", on: amendChk.checked, message: msg.value, roots: focusRoots() });
 });
 commitBtn.addEventListener("click", () => commit(false));
+skipBtn.addEventListener("click", () => {
+  const r = opRepo();
+  if (r) send({ type: "opAction", root: r.root, action: "skip" });
+});
+info.addEventListener("click", (e) => {
+  const r = focusedRepos().find((x) => x.conflicts?.length);
+  if (r && (e.target as HTMLElement).closest("[data-op]")) send({ type: "opAction", root: r.root, action: "resolve" });
+});
 pushBtn.addEventListener("click", () => commit(true));
 historyBtn.addEventListener("click", () => send({ type: "openLog" }));
 
@@ -963,6 +1132,12 @@ window.addEventListener("message", (ev: MessageEvent<CommitToWebview>) => {
       break;
     case "focus":
       msg.focus();
+      break;
+    case "focusRepo":
+      if (isMulti() && !(focusRoots().length === 1 && focusRoots()[0] === m.root)) setFocus([m.root]);
+      msg.focus();
+      msg.classList.add("flash");
+      setTimeout(() => msg.classList.remove("flash"), 1300);
       break;
     case "diffOpen":
       diffOpen = m.open;
@@ -1015,6 +1190,13 @@ function report(): unknown {
     commitDisabled: commitBtn.disabled,
     pushDisabled: pushBtn.disabled,
     commitLabel: commitBtn.textContent,
+    pushLabel: pushBtn.hidden ? "" : pushBtn.textContent,
+    skipLabel: skipBtn.hidden ? "" : skipBtn.textContent,
+    amendVisible: !amendRow.hidden,
+    banner: [...changesEl.querySelectorAll<HTMLElement>(".repo.cur .mbar")].map((b) => [...b.querySelectorAll(".t, .s")].map((x) => x.textContent).join(" / ")),
+    bannerButtons: [...changesEl.querySelectorAll<HTMLElement>(".repo.cur .mbar [data-op]")].map((b) => b.textContent),
+    locked: [...changesEl.querySelectorAll(".repo.cur .cb.lock")].length,
+    conflictActs: [...changesEl.querySelectorAll<HTMLElement>(".repo.cur [data-act^='c-']")].map((b) => `${b.closest<HTMLElement>(".row")?.querySelector(".name")?.textContent}:${b.dataset.act}`),
     busy: snap.busy,
     // 外观：文件名按状态着色、文件类型图标
     firstFileColor: style(firstFile, "color"),
@@ -1104,6 +1286,19 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       break;
     case "rollback":
       rollbackBtn.click();
+      break;
+    case "rowAct": {
+      // 冲突文件行上的按钮：{ path, act: "c-ours" | "c-theirs" | "c-merge" | "c-reopen" }
+      const a = arg as { path: string; act: string };
+      const row = [...changesEl.querySelectorAll<HTMLElement>(".repo.cur .row.file")].find((r) => nodeByKey(r.dataset.key!)?.row?.path === a.path);
+      row?.querySelector<HTMLElement>(`[data-act="${a.act}"]`)?.click();
+      break;
+    }
+    case "banner":
+      changesEl.querySelector<HTMLElement>(`.repo.cur .mbar [data-op="${arg as string}"]`)?.click();
+      break;
+    case "skip":
+      skipBtn.click();
       break;
   }
   await new Promise((r) => setTimeout(r, 120));

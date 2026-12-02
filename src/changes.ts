@@ -4,10 +4,11 @@
 
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { getOperation, listConflicts } from "./conflicts";
 import { getHead, getStatus, getUpstreamTrack } from "./git";
 import { RepoManager } from "./repos";
 import { REV_SCHEME, revUri } from "./revisionFs";
-import type { WorkingChange } from "./shared/protocol";
+import type { ConflictFile, OpInfo, WorkingChange } from "./shared/protocol";
 
 interface RepoChanges {
   root: string;
@@ -17,6 +18,9 @@ interface RepoChanges {
   ahead: number;
   behind: number;
   changes: WorkingChange[];
+  /** 正在合并 / 变基 / 拣选 / 还原 */
+  op: OpInfo | null;
+  conflicts: ConflictFile[];
   error?: string;
 }
 
@@ -73,7 +77,13 @@ export class ChangesModel implements vscode.Disposable {
     return this.repos.find((r) => r.root === root);
   }
 
+  /** 合并 / 变基进行中：已跟踪的改动必须全部提交（git 不允许只提交一部分），勾选框锁住 */
+  isLocked(root: string, c: WorkingChange): boolean {
+    return c.status !== "?" && !!this.repo(root)?.op;
+  }
+
   isChecked(root: string, c: WorkingChange): boolean {
+    if (this.isLocked(root, c)) return true;
     return isDefaultChecked(c) ? !this.unchecked.has(key(root, c.path)) : this.checkedExtra.has(key(root, c.path));
   }
 
@@ -100,6 +110,7 @@ export class ChangesModel implements vscode.Disposable {
 
   setChecked(root: string, changes: WorkingChange[], on: boolean): void {
     for (const c of changes) {
+      if (this.isLocked(root, c)) continue;
       const k = key(root, c.path);
       if (isDefaultChecked(c)) {
         if (on) this.unchecked.delete(k);
@@ -143,8 +154,11 @@ export class ChangesModel implements vscode.Disposable {
     const repos = await Promise.all(
       infos.map(async (info): Promise<RepoChanges> => {
         try {
-          const [changes, head] = await Promise.all([getStatus(info.root), getHead(info.root)]);
+          const [changes, head, op] = await Promise.all([getStatus(info.root), getHead(info.root), getOperation(info.root)]);
           const track = head.branch ? await getUpstreamTrack(info.root, head.branch) : null;
+          const conflicts = changes.some((c) => c.status === "U") ? await listConflicts(info.root) : [];
+          // 还在冲突里的文件不算「可以重新打开」
+          if (op) op.reopenable = op.reopenable.filter((p) => !conflicts.some((c) => c.path === p));
           return {
             root: info.root,
             label: info.label,
@@ -153,9 +167,11 @@ export class ChangesModel implements vscode.Disposable {
             ahead: track?.ahead ?? 0,
             behind: track?.behind ?? 0,
             changes,
+            op,
+            conflicts,
           };
         } catch (e) {
-          return { root: info.root, label: info.label, branch: null, upstream: null, ahead: 0, behind: 0, changes: [], error: (e as Error).message };
+          return { root: info.root, label: info.label, branch: null, upstream: null, ahead: 0, behind: 0, changes: [], op: null, conflicts: [], error: (e as Error).message };
         }
       }),
     );

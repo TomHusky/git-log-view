@@ -143,8 +143,11 @@ export class RepoManager implements vscode.Disposable {
       });
       void gitDirs(root).then((dirs) => {
         if (!dirs || disposed) return;
-        // index：暂存 / 取消暂存；MERGE_HEAD：开始 / 结束合并（左侧改动列表要刷新）
-        const patterns = [new vscode.RelativePattern(vscode.Uri.file(dirs.gitDir), "{HEAD,index,MERGE_HEAD}")];
+        // index：暂存 / 取消暂存；MERGE_HEAD 等：开始 / 结束合并、拣选、还原、变基（左侧改动列表和冲突提示要刷新）
+        const patterns = [
+          new vscode.RelativePattern(vscode.Uri.file(dirs.gitDir), "{HEAD,index,MERGE_HEAD,CHERRY_PICK_HEAD,REVERT_HEAD,REBASE_HEAD}"),
+          new vscode.RelativePattern(vscode.Uri.file(dirs.gitDir), "{rebase-merge,rebase-apply}"),
+        ];
         // refs 下是松散引用，packed-refs 是打包后的引用，reftable 是新版 git 的可选存储格式
         patterns.push(new vscode.RelativePattern(vscode.Uri.file(dirs.commonDir), "{packed-refs,refs/**,reftable/**}"));
         for (const p of patterns) {

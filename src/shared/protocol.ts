@@ -140,6 +140,41 @@ export interface WorkingChange {
 
 export interface ChangeRow extends WorkingChange {
   checked: boolean;
+  /** 合并 / 变基进行中：必须提交，勾选框锁住 */
+  locked?: boolean;
+}
+
+// ---------------------------------------------------------------- 合并 / 变基进行中、冲突
+
+export type OpKind = "merge" | "rebase" | "cherry-pick" | "revert";
+
+/** 正在进行、停在冲突上的 git 操作 */
+export interface OpInfo {
+  kind: OpKind;
+  /** 当前分支（rebase 时是正在变基的分支） */
+  branch: string | null;
+  /** merge：合并进来的分支 / 提交；rebase：变基到的分支（或提交）；cherry-pick / revert：那个提交的短哈希 */
+  other: string;
+  /** 正在应用的提交（rebase / cherry-pick / revert） */
+  commit?: { hash: string; subject: string };
+  /** rebase：第几个 / 一共几个 */
+  step?: number;
+  total?: number;
+  /** git 准备好的提交信息 */
+  message: string;
+  /** 已经解决、可以「重新打开冲突」的文件 */
+  reopenable: string[];
+}
+
+export type SideState = "Modified" | "Added" | "Deleted";
+
+export interface ConflictFile {
+  path: string;
+  /** 你这边 / 他们那边对这个文件做了什么 */
+  yours: SideState;
+  theirs: SideState;
+  /** 二进制文件：只能二选一 */
+  binary: boolean;
 }
 
 export interface RepoSnapshot {
@@ -155,6 +190,10 @@ export interface RepoSnapshot {
   busy: boolean;
   error?: string;
   changes: ChangeRow[];
+  /** 正在合并 / 变基 / 拣选 / 还原（停在冲突上或冲突已解决等提交） */
+  op?: OpInfo | null;
+  /** 冲突文件的详情（Merge Conflicts 分组里的文件） */
+  conflicts?: ConflictFile[];
 }
 
 /** 项目行上的操作 */
@@ -194,6 +233,10 @@ export type CommitToHost =
   | { type: "openLog" }
   /** 点工具栏上的更新按钮：确认后下载并安装新版本 */
   | { type: "installUpdate" }
+  /** 合并 / 变基横幅上的按钮 */
+  | { type: "opAction"; root: string; action: OpAction }
+  /** 冲突文件上的操作：取你的 / 取他们的 / 打开合并编辑器 / 重新打开冲突 */
+  | { type: "conflictAction"; root: string; paths: string[]; action: ConflictAction }
   | { type: "testReport"; report: unknown };
 
 /** 扩展 -> 「提交」视图 webview */
@@ -202,9 +245,68 @@ export type CommitToWebview =
   | { type: "setMessage"; message: string }
   | { type: "committed" }
   | { type: "focus" }
+  /** 聚焦这个项目并把光标放进提交信息框 */
+  | { type: "focusRepo"; root: string }
   /** 左边某个文件的差异是否开着：开着时单击别的文件直接切换差异 */
   | { type: "diffOpen"; open: boolean }
   | { type: "branches"; root: string; current: string | null; local: string[]; remote: string[] }
   /** 有新版本时 info 不为 null，工具栏显示更新按钮 */
   | { type: "update"; info: { version: string; current: string } | null }
   | { type: "test"; action: string; arg?: unknown };
+
+// ---------------------------------------------------------------- 左侧提交视图：冲突相关（追加到 CommitToHost）
+
+export type OpAction = "resolve" | "abort" | "skip";
+export type ConflictAction = "ours" | "theirs" | "merge" | "reopen";
+
+// ---------------------------------------------------------------- Conflicts 标签页
+
+export interface ConflictRepo {
+  root: string;
+  label: string;
+  op: OpInfo | null;
+  files: ConflictFile[];
+}
+
+export type ConflictsToWebview =
+  | { type: "state"; repos: ConflictRepo[]; focus?: string }
+  | { type: "test"; action: string; arg?: unknown };
+
+export type ConflictsToHost =
+  | { type: "ready" }
+  | { type: "accept"; root: string; paths: string[]; side: "ours" | "theirs" }
+  | { type: "merge"; root: string; path: string }
+  | { type: "abort"; root: string }
+  | { type: "goCommit"; root: string }
+  | { type: "close" }
+  | { type: "testReport"; report: unknown };
+
+// ---------------------------------------------------------------- 三栏合并编辑器
+
+export interface MergeInit {
+  root: string;
+  /** 仓库里的相对路径 */
+  path: string;
+  /** 共同祖先 / 你的 / 他们的（某一边没有这个文件时是空字符串） */
+  base: string;
+  ours: string;
+  theirs: string;
+  /** 左右两栏的标题（来自 opText） */
+  yours: string;
+  yoursDetail: string;
+  theirs_: string;
+  theirsDetail: string;
+  acceptYours: string;
+  acceptTheirs: string;
+}
+
+export type MergeToWebview = { type: "init"; data: MergeInit } | { type: "test"; action: string; arg?: unknown };
+
+export type MergeToHost =
+  | { type: "ready" }
+  /** 保存结果；unresolved：还没处理的改动 / 冲突数（不为 0 时宿主先问一下） */
+  | { type: "apply"; text: string; unresolved: { changes: number; conflicts: number } }
+  /** 整个文件取一边 */
+  | { type: "acceptSide"; side: "ours" | "theirs" }
+  | { type: "cancel"; dirty: boolean }
+  | { type: "testReport"; report: unknown };

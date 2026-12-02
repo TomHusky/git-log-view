@@ -354,7 +354,9 @@ export class LogViewProvider implements vscode.WebviewViewProvider, vscode.Dispo
         const ok = await this.runGit(`Merge ${name} into ${current}`, root, async () => void (result = await mergeIntoCurrent(root, ref.full)));
         if (!ok) return;
         if (result === "conflict") {
-          void vscode.window.showWarningMessage(`Merging ${name} produced conflicts. Resolve them in the Commit view, select the files and commit (or run git merge --abort).`);
+          // 和 IDEA 一样：合并出冲突就直接打开冲突列表
+          void vscode.window.showWarningMessage(`Merging ${name} into ${current} produced conflicts`);
+          await vscode.commands.executeCommand("gitLogView.resolveConflicts", root);
         } else vscode.window.setStatusBarMessage(`$(check) Merged ${name} into ${current}`, 5000);
         return;
       }
