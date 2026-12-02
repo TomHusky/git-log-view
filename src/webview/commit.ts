@@ -237,7 +237,9 @@ const GROUPS: { id: string; label: string; test: (c: ChangeRow) => boolean }[] =
   { id: "untracked", label: "Unversioned Files", test: (c) => c.status === "?" },
 ];
 /** 一个分组最多画这么多行（node_modules 没忽略时未跟踪文件可能有几万个） */
-const GROUP_CAP = 1500;
+const GROUP_CAP = 2000;
+/** 点过「Show N more files」的分组：全部画出来 */
+const expandedGroups = new Set<string>();
 
 const triState = (rows: { checked: boolean }[]): 0 | 1 | 2 => {
   const n = rows.filter((r) => r.checked).length;
@@ -269,7 +271,7 @@ function buildNodes(repo: RepoSnapshot): RowNode[] {
       locked: list.every((c) => c.locked),
     });
     if (isCollapsed) continue;
-    if (persist.group === "flat") pushFlat(out, repo, list, depth + 1);
+    if (persist.group === "flat") pushFlat(out, repo, list, depth + 1, gKey);
     else pushTree(out, repo, list, depth + 1, collapsed, gKey);
   }
   return out;
@@ -292,10 +294,11 @@ function fileNode(repo: RepoSnapshot, c: ChangeRow, depth: number, flat: boolean
   };
 }
 
-function pushFlat(out: RowNode[], repo: RepoSnapshot, list: ChangeRow[], depth: number): void {
+function pushFlat(out: RowNode[], repo: RepoSnapshot, list: ChangeRow[], depth: number, gKey: string): void {
   const sorted = [...list].sort((a, b) => baseName(a.path).toLowerCase().localeCompare(baseName(b.path).toLowerCase()) || (a.path < b.path ? -1 : 1));
-  for (const c of sorted.slice(0, GROUP_CAP)) out.push(fileNode(repo, c, depth, true));
-  if (sorted.length > GROUP_CAP) out.push({ kind: "file", key: `more:${repo.root}:${depth}:${list.length}`, depth, label: "", files: [], checked: 0, more: sorted.length - GROUP_CAP });
+  const cap = expandedGroups.has(gKey) ? Infinity : GROUP_CAP;
+  for (const c of sorted.slice(0, cap)) out.push(fileNode(repo, c, depth, true));
+  if (sorted.length > cap) out.push({ kind: "file", key: `more:${gKey}`, depth, label: "", files: [], checked: 0, more: sorted.length - GROUP_CAP });
 }
 
 interface Dir {
@@ -645,7 +648,10 @@ function buildRow(n: RowNode): HTMLElement {
   r.style.paddingLeft = `${4 + n.depth * 16}px`;
   if (n.more) {
     r.classList.add("more");
-    r.appendChild(el("span", "dim", `…${n.more} more files not shown (checking the group includes them)`));
+    const b = el("button", "show-more", `Show ${plural(n.more, "more file")}`);
+    b.type = "button";
+    b.title = "Only the first files are listed to keep the view fast; checking the group includes all of them";
+    r.appendChild(b);
     return r;
   }
   if (n.collapsed !== undefined) {
@@ -671,7 +677,7 @@ function buildRow(n: RowNode): HTMLElement {
   }
   const name = el("span", "name", n.label);
   r.appendChild(name);
-  if (n.count !== undefined) r.appendChild(el("span", "count", plural(n.count, "file")));
+  if (n.count !== undefined) r.appendChild(el("span", "count", plural(n.count, "file") + (n.kind === "group" && n.locked && n.files.length ? " · all included" : "")));
   if (n.dim) {
     const d = el("span", "dim", n.dim);
     d.title = n.dim;
@@ -932,7 +938,15 @@ changesEl.addEventListener("click", (e) => {
   }
   // 改动行
   const row = t.closest<HTMLElement>(".row");
-  if (!row || row.classList.contains("more")) return;
+  if (!row) return;
+  if (row.classList.contains("more")) {
+    // 「Show N more files」：这个分组全部画出来
+    if (t.closest(".show-more")) {
+      expandedGroups.add(row.dataset.key!.slice("more:".length));
+      render();
+    }
+    return;
+  }
   const n = nodeByKey(row.dataset.key!);
   if (!n) return;
   if (actEl?.dataset.act === "rollback-row") {
@@ -944,7 +958,8 @@ changesEl.addEventListener("click", (e) => {
     return;
   }
   if (t.closest("[data-cb]")) {
-    if (n.files.length && !n.locked) setChecked(n.files, n.checked !== 1);
+    if (n.locked) showLockHint();
+    else if (n.files.length) setChecked(n.files, n.checked !== 1);
     return;
   }
   if (n.kind === "file") {
@@ -960,6 +975,17 @@ changesEl.addEventListener("dblclick", (e) => {
   const n = nodeByKey(row.dataset.key!);
   if (n?.row) openRow(n);
 });
+
+/** 点了锁住的勾选框：在提示行说明为什么不能取消（几秒后恢复） */
+let lockHintTimer: ReturnType<typeof setTimeout> | undefined;
+function showLockHint(): void {
+  const r = focusedRepos().find((x) => x.op);
+  const what = r?.op ? textOf(r).what : "merge";
+  info.classList.add("warn");
+  info.textContent = `All changes are included: git cannot commit only part of a ${what}. To leave a file out, roll it back first.`;
+  clearTimeout(lockHintTimer);
+  lockHintTimer = setTimeout(() => refreshState(), 5000);
+}
 
 /** 双击 / 回车：冲突文件打开合并编辑器，其它看差异 */
 function openRow(n: RowNode): void {
@@ -1048,6 +1074,10 @@ changesEl.addEventListener("keydown", (e) => {
   } else if (e.key === " " && selected.size) {
     e.preventDefault();
     const sel = selectedFiles();
+    if (sel.every((f) => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.locked)) {
+      showLockHint();
+      return;
+    }
     const allOn = sel.every((f) => repoOf(f.root)?.changes.find((c) => c.path === f.path)?.checked);
     setChecked(sel, !allOn);
   }
@@ -1199,7 +1229,7 @@ function report(): unknown {
   const text = (r: HTMLElement): string => {
     const cb = r.querySelector("[data-cb]");
     const box = cb ? (cb.classList.contains("on") ? "[x] " : cb.classList.contains("mixed") ? "[-] " : "[ ] ") : "";
-    const parts = [...r.querySelectorAll(".name, .count, .dim")].map((e) => e.textContent ?? "");
+    const parts = [...r.querySelectorAll(".name, .count, .dim, .show-more")].map((e) => e.textContent ?? "");
     return `${box}${parts.join(" ")}`.trim();
   };
   const style = (r: Element | null, prop: string): string => (r ? getComputedStyle(r)[prop as "color"] : "");
@@ -1339,6 +1369,18 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       break;
     case "skip":
       skipBtn.click();
+      break;
+    case "clickCheckbox": {
+      // 点某个文件 / 分组的勾选框（arg：文件路径或分组名）
+      const row = [...changesEl.querySelectorAll<HTMLElement>(".repo.cur .row")].find((r) => {
+        const n = nodeByKey(r.dataset.key!);
+        return n && (n.row?.path === arg || (n.kind === "group" && n.label === arg));
+      });
+      row?.querySelector<HTMLElement>("[data-cb]")?.click();
+      break;
+    }
+    case "showMore":
+      changesEl.querySelector<HTMLElement>(".repo.cur .show-more")?.click();
       break;
     case "dragSplitter": {
       // 拖动分隔条：arg = 往上拖多少像素

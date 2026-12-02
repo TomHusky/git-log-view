@@ -1137,3 +1137,18 @@ body.vscode-light .fi svg {
 .sbtn.abort .icon {
   color: var(--c-conflict);
 }
+/* 分组太长时的「Show N more files」 */
+.show-more {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.show-more:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.15));
+}

@@ -881,6 +881,12 @@ export async function run(): Promise<void> {
     assert.equal(r.message, "Merge branch 'develop' into feature-dialog", "提交信息自动填好");
     assert.equal(r.amendVisible, false, "合并时不能修订");
     assert.ok(r.locked >= 2, "自动合并好的文件勾选框锁住");
+    // 合并时勾选框锁住：点了不会取消，提示行说明原因
+    const before = r.rows.filter((x) => x.startsWith("[x]")).length;
+    r = await cv("clickCheckbox", "Changes");
+    assert.equal(r.rows.filter((x) => x.startsWith("[x]")).length, before, "锁住的勾选框点了不变");
+    assert.match(r.info ?? "", /All changes are included: git cannot commit only part of a merge/);
+    assert.ok(r.rows.some((x) => /^\[x\] Changes \d+ files · all included$/.test(x)), r.rows.join(" | "));
     // 提交区：默认够高、按钮不被挤出去；拖上沿的把手能调高
     const h0 = (r as unknown as { height: { message: number; buttonsVisible: boolean } }).height;
     assert.ok(h0.buttonsVisible, `按钮完整显示：${JSON.stringify(h0)}`);
@@ -1031,7 +1037,23 @@ export async function run(): Promise<void> {
     await poll(async () => sh("log", "-1", "--format=%s"), (x) => x === "rb port (rebased)", "变基完成");
     r = await cvUntil((x) => !x.banner.length, "变基横幅消失");
     sh("switch", "-q", "feature-dialog");
-    await api.changes.refresh();
+
+    // 分组超过 2000 个文件：先画 2000 个，最后一行「Show N more files」点了全部显示
+    const many = path.join(game, "many");
+    fs.mkdirSync(many);
+    for (let i = 0; i < 2012; i++) fs.writeFileSync(path.join(many, `f${String(i).padStart(4, "0")}.txt`), "x\n");
+    try {
+      await api.changes.refresh();
+      r = await cvUntil((x) => x.rows.some((row) => row.includes("Unversioned Files 2012 files")), "未跟踪 2012 个文件");
+      assert.equal(r.rows.filter((row) => row.includes("f0")).length + r.rows.filter((row) => row.includes("f1")).length + r.rows.filter((row) => row.includes("f2")).length, 2000);
+      assert.equal(r.rows[r.rows.length - 1], "Show 12 more files");
+      r = await cv("showMore");
+      assert.ok(!r.rows.some((row) => row.startsWith("Show ")), "点了之后全部显示");
+      assert.ok(r.rows.some((row) => row.includes("f2011.txt")));
+    } finally {
+      fs.rmSync(many, { recursive: true, force: true });
+      await api.changes.refresh();
+    }
   });
 
   await step("检测新版本：有新版本时工具栏出现更新按钮，已是最新时消失；安装包能从发布仓库取下来", async () => {
