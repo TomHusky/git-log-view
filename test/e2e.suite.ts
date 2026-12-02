@@ -807,9 +807,17 @@ export async function run(): Promise<void> {
       await cv("repoAct", { root: fx.bulk, act: "update" });
       await cvUntil((x) => x.heads.includes("bulk main"), "拉取后不再落后");
       assert.equal(sh(fx.bulk, "log", "-1", "--format=%s"), "remote 2");
-      // 工具栏「全部更新」：不用先 fetch，直接拉到最新（alpha 的远程不存在，会单独报错，不影响别的项目）
+      // 同事又推了一个：后台自动 fetch 之后不用手动点 Fetch，项目行就显示 ↓1
       addCommit(other, "remote3.txt", "remote 3");
       sh(other, "push", "-q");
+      const round = await api.autoFetch.round(true);
+      assert.ok(round.fetched.includes(fx.bulk), `自动 fetch 了 bulk：${JSON.stringify(round)}`);
+      assert.ok(!round.fetched.includes(fx.root) && round.failed.includes(fx.root), "alpha 的远程不存在：失败只记日志，不影响别的项目");
+      await cvUntil((x) => x.heads.includes("bulk main ↓1"), "自动 fetch 后 bulk 显示落后 1 个");
+      // 失败的项目下一轮先跳过（退避），不会一直刷
+      const again = await api.autoFetch.round();
+      assert.ok(again.skipped.includes(fx.root), JSON.stringify(again));
+      // 工具栏「全部更新」：不用先 fetch，直接拉到最新（alpha 的远程不存在，会单独报错，不影响别的项目）
       await cv("updateAll");
       const t0 = Date.now();
       while (sh(fx.bulk, "log", "-1", "--format=%s") !== "remote 3") {

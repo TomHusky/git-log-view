@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { AutoFetcher } from "./autoFetch";
 import { ChangesModel } from "./changes";
 import { CommitViewProvider } from "./commitView";
 import { ConflictsController } from "./conflictsPanel";
@@ -15,6 +16,7 @@ export interface GitLogViewApi {
   changes: ChangesModel;
   commitView: CommitViewProvider;
   conflicts: ConflictsController;
+  autoFetch: AutoFetcher;
   updater: Updater;
   /** 第一次启动自动打开视图（测试里直接调） */
   welcome: () => Promise<boolean>;
@@ -77,6 +79,11 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
     }),
   );
 
+  // 后台自动 fetch：别人推了代码，↓N 和远程分支自己更新
+  const autoFetch = new AutoFetcher(repos, log, () => changes.schedule(0));
+  context.subscriptions.push(autoFetch);
+  autoFetch.start();
+
   void repos.ready();
   updater.start();
 
@@ -93,7 +100,7 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   // 等 VS Code 把界面布局好再开，免得被还原窗口时的布局盖掉
   const t = setTimeout(() => void welcome(), 2000);
   context.subscriptions.push({ dispose: () => clearTimeout(t) });
-  return { provider, repos, changes, commitView, conflicts, updater, welcome };
+  return { provider, repos, changes, commitView, conflicts, autoFetch, updater, welcome };
 }
 
 /** 菜单传进来的参数：资源管理器 / 编辑器是 Uri，源代码管理视图是带 resourceUri 的对象。 */

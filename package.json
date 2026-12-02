@@ -2,7 +2,7 @@
   "name": "git-log-view",
   "displayName": "Git Log View",
   "description": "IntelliJ IDEA-style Git for VS Code: a Git Log panel (branch tree, commit graph, filters, changed files, native diff, file history) and a Commit view (commit selected files, amend, push, rollback)",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -141,6 +141,17 @@
           "default": true,
           "scope": "machine",
           "description": "After installing, open the Commit view and the Git Log panel once on first start."
+        },
+        "gitLogView.autoFetch.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Fetch all projects in the background so that commits pushed by others show up (↓N behind on the project rows, remote branches in Git Log) without clicking Fetch. Runs quietly: never asks for passwords, failures only go to the Git Log output."
+        },
+        "gitLogView.autoFetch.intervalMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "Minutes between background fetches. A fetch also runs when you switch back to VS Code (at most once a minute)."
         },
         "gitLogView.update.enabled": {
           "type": "boolean",
