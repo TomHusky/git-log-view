@@ -2,7 +2,7 @@
 #   已克隆仓库：   .\install.ps1
 #   $env:EDITOR_CLI 可指定 code / cursor 的路径；不在仓库里运行时从 $env:REPO_URL 拉取。
 $ErrorActionPreference = "Stop"
-$repo = if ($env:REPO_URL) { $env:REPO_URL } else { "git@github.com:TomHusky/git-log-view.git" }
+$repo = if ($env:REPO_URL) { $env:REPO_URL } else { "https://github.com/TomHusky/git-log-view.git" }
 $branch = if ($env:BRANCH) { $env:BRANCH } else { "main" }
 $rel = "release/git-log-view.vsix"
 

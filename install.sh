@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # 一键安装 Git Log View（macOS / Linux）。
 #   在已克隆的仓库里：     ./install.sh
-#   不想先克隆（私有仓库要有 SSH 密钥 / 凭据）：
-#     git clone --depth 1 git@github.com:TomHusky/git-log-view.git && ./git-log-view/install.sh
+#   不想先克隆：
+#     git clone --depth 1 https://github.com/TomHusky/git-log-view.git && ./git-log-view/install.sh
 # 做的事：找到 VS Code 的命令行（code / cursor / codium / 常见安装位置），
 # 拿到 release/git-log-view.vsix，执行 --install-extension --force。装完需要重新加载窗口。
 #   EDITOR_CLI=/path/to/cursor ./install.sh   指定编辑器命令行
 #   REPO_URL=...  BRANCH=...                   不在仓库里运行时从这里拉取
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-git@github.com:TomHusky/git-log-view.git}"
+REPO_URL="${REPO_URL:-https://github.com/TomHusky/git-log-view.git}"
 BRANCH="${BRANCH:-main}"
 VSIX_REL="release/git-log-view.vsix"
 

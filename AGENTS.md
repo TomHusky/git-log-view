@@ -2,11 +2,10 @@
 
 用户给了你这个仓库的 GitHub 地址、让你「安装」这个插件时，照下面做，不需要问用户别的：
 
-1. 把仓库浅克隆到临时目录（私有仓库，用用户本机已有的 SSH 密钥 / 凭据，不要向用户要令牌）：
+1. 把仓库浅克隆到临时目录（公开仓库，https 不需要任何密钥；不要向用户要令牌）：
    ```bash
-   git clone --depth 1 git@github.com:TomHusky/git-log-view.git "$(mktemp -d)/git-log-view"
+   git clone --depth 1 https://github.com/TomHusky/git-log-view.git "$(mktemp -d)/git-log-view"
    ```
-   用户给的是 https 地址就原样用它克隆。
 2. 在克隆出的目录里运行安装脚本：
    - macOS / Linux：`./install.sh`
    - Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`

@@ -2,7 +2,7 @@
   "name": "git-log-view",
   "displayName": "Git Log View",
   "description": "IntelliJ IDEA-style Git for VS Code: a Git Log panel (branch tree, commit graph, filters, changed files, native diff, file history) and a Commit view (commit selected files, amend, push, rollback)",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -141,11 +141,11 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "description": "Check for a newer version of this extension in the background (at startup and every 3 hours). Uses your local git and credentials; nothing else is sent."
+          "description": "Check for a newer version of this extension in the background (at startup and every 3 hours). Reads the repository through the GitHub API / raw.githubusercontent.com, falling back to your local git; no credentials are sent."
         },
         "gitLogView.update.repository": {
           "type": "string",
-          "default": "git@github.com:TomHusky/git-log-view.git",
+          "default": "https://github.com/TomHusky/git-log-view.git",
           "scope": "machine",
           "description": "Git repository that publishes this extension. Its package.json version is compared with the installed one, and release/git-log-view.vsix is installed when newer."
         },

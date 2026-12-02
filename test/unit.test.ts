@@ -38,7 +38,7 @@ import {
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import * as http from "node:http";
 import { maybeWelcome } from "../src/welcome";
-import { downloadVsix, fetchRemoteVersion, githubRepo, isNewer, parseVersion, readRemoteFile } from "../src/update";
+import { downloadVsix, fetchRemoteVersion, githubRepo, gitUrls, isNewer, parseVersion, readRemoteFile } from "../src/update";
 import { fileIconName, folderIconName } from "../src/webview/fileIcons";
 import { ICON_SVG } from "../src/webview/fileIconData";
 import { BRANCH_ALL, BRANCH_HEAD, type LogQuery } from "../src/shared/protocol";
@@ -720,16 +720,23 @@ test("检测新版本（本地 git 这条路）：读版本号、取安装包；
   await assert.rejects(downloadVsix(o, out), /not a valid VSIX/);
 });
 
-test("检测新版本（GitHub API 这条路）：读到文件就不碰 git；API 不可用（私有仓库返回 404）时退回本地 git；两边都不行时错误里有两边的原因", async () => {
+test("检测新版本（GitHub API / raw 两条路）：API 成功就不碰别的；API 被限流（403）退回 raw；都不行退回本地 git；全失败时错误里有每条路的原因", async () => {
   const base = tmpDir("glv-api-");
   const remote = makeUpdateRemote(base, "9.3.0");
-  // 本地假的 GitHub API：公开仓库 Pub/pub 有 package.json 9.9.9；其它仓库一律 404（和私有仓库匿名访问一样）
+  // 本地假的 GitHub：Pub/pub 的 API 正常（9.9.9）；Lim/lim 的 API 被限流、raw 能读到（9.8.0）；其它一律 404（和私有仓库匿名访问一样）
   const seen: string[] = [];
   const server = http.createServer((req, res) => {
-    seen.push(req.url ?? "");
-    if (req.url?.startsWith("/repos/Pub/pub/contents/package.json?ref=main")) {
+    const u = req.url ?? "";
+    seen.push(u);
+    if (u.startsWith("/repos/Pub/pub/contents/package.json?ref=main")) {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ encoding: "base64", content: Buffer.from(JSON.stringify({ version: "9.9.9" })).toString("base64") }));
+    } else if (u.startsWith("/repos/Lim/")) {
+      res.statusCode = 403;
+      res.setHeader("X-RateLimit-Remaining", "0");
+      res.end("{}");
+    } else if (u === "/raw/Lim/lim/main/package.json") {
+      res.end(JSON.stringify({ version: "9.8.0" }));
     } else {
       res.statusCode = 404;
       res.end("{}");
@@ -737,24 +744,34 @@ test("检测新版本（GitHub API 这条路）：读到文件就不碰 git；AP
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const apiBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const rawBase = `${apiBase}/raw`;
   try {
     const cache = path.join(base, "cache");
-    // 公开仓库：走 API，不会动缓存仓库
-    assert.equal(await fetchRemoteVersion({ url: "https://github.com/Pub/pub", branch: "main", cacheDir: cache, apiBase }), "9.9.9");
+    // 公开仓库：走 API，不会去 raw，也不会动缓存仓库
+    assert.equal(await fetchRemoteVersion({ url: "https://github.com/Pub/pub", branch: "main", cacheDir: cache, apiBase, rawBase }), "9.9.9");
     assert.equal(fs.existsSync(cache), false, "API 成功时不应该用 git");
-    // 私有仓库：API 返回 404 后会退回本机 git；这个测试里 git 也取不到（没有这个仓库），所以错误信息要带两边的原因
+    assert.ok(!seen.some((u) => u.startsWith("/raw/")));
+    // API 被限流（公司共用出口 IP）：退回 raw，SSH 地址也照样认得
+    assert.equal(await fetchRemoteVersion({ url: "git@github.com:Lim/lim.git", branch: "main", cacheDir: cache, apiBase, rawBase }), "9.8.0");
+    assert.equal(fs.existsSync(cache), false, "raw 成功时不应该用 git");
+    // 私有仓库：API、raw 都 404 后退回本机 git；这里 git 也取不到，所以错误信息要带每条路的原因（限流会说明白）
     await assert.rejects(
-      readRemoteFile({ url: "https://github.com/Priv/priv", branch: "main", cacheDir: path.join(base, "cache2"), apiBase }, "package.json"),
-      /GitHub API: HTTP 404; git: /,
+      readRemoteFile({ url: "https://github.com/Priv/priv", branch: "main", cacheDir: path.join(base, "cache2"), apiBase, rawBase }, "package.json"),
+      /GitHub API: HTTP 404; raw: HTTP 404; git: /,
     );
     assert.ok(seen.some((u) => u.startsWith("/repos/Priv/priv/contents/package.json")));
-    // 非 GitHub 地址不会去问 API
+    // 非 GitHub 地址不会去问 API / raw
     seen.length = 0;
-    assert.equal(await fetchRemoteVersion({ url: remote.url, branch: "main", cacheDir: path.join(base, "cache3"), apiBase }), "9.3.0");
+    assert.equal(await fetchRemoteVersion({ url: remote.url, branch: "main", cacheDir: path.join(base, "cache3"), apiBase, rawBase }), "9.3.0");
     assert.deepEqual(seen, []);
   } finally {
     server.close();
   }
+  // git 这条路：GitHub 仓库先试 https（同事没连过 github.com 时 SSH 会卡在主机指纹上），再试原地址
+  assert.deepEqual(gitUrls("git@github.com:TomHusky/git-log-view.git"), ["https://github.com/TomHusky/git-log-view.git", "git@github.com:TomHusky/git-log-view.git"]);
+  assert.deepEqual(gitUrls("https://github.com/TomHusky/git-log-view.git"), ["https://github.com/TomHusky/git-log-view.git"]);
+  assert.deepEqual(gitUrls("https://github.com/TomHusky/git-log-view"), ["https://github.com/TomHusky/git-log-view.git", "https://github.com/TomHusky/git-log-view"]);
+  assert.deepEqual(gitUrls("file:///tmp/x.git"), ["file:///tmp/x.git"]);
 });
 
 test("welcome：第一次打开视图，之后不再；关掉设置不打开也不记", async () => {

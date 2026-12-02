@@ -14,7 +14,7 @@ export interface UpdateInfo {
   current: string;
 }
 
-const DEFAULT_REPO = "git@github.com:TomHusky/git-log-view.git";
+const DEFAULT_REPO = "https://github.com/TomHusky/git-log-view.git";
 const FIRST_CHECK_DELAY = 4_000;
 const CHECK_INTERVAL = 3 * 60 * 60 * 1000;
 

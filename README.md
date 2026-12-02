@@ -76,7 +76,7 @@ IDEA 风格的 Git，分两块：
 
 - **自动检查**：VS Code 启动后 4 秒查一次，之后每 3 小时一次，静默——只有发现新版本时才在左侧「提交」视图工具栏最右边出现 `Update vX.Y.Z` 按钮，不弹窗；查不到（没网、没权限）只写到「输出」面板的 Git Log 频道。
 - **更新**：点按钮（或命令面板 `Git Log: Check for Updates`）会重新检查一次，有新版本弹一个确认框「Download and Install」，下载到临时目录，用 VS Code 自带命令安装，最后提示 Reload Window。装好但还没重新加载窗口之前不会再重复提示或重复下载。
-- **版本从哪来**：发布仓库（默认 `TomHusky/git-log-view` 的 `main`）上的 `package.json` 版本和 `release/git-log-view.vsix`。先走 GitHub contents API（和 claude-chat 一样，仓库公开时直接可用）；私有仓库匿名访问返回 404，就退回本机 `git`（浅取一个提交，用你已经配好的 SSH 密钥 / 凭据，插件自己不接触任何令牌）。
+- **版本从哪来**：发布仓库（默认 `TomHusky/git-log-view` 的 `main`）上的 `package.json` 版本和 `release/git-log-view.vsix`。按顺序试三条路，谁先成功用谁：① GitHub contents API（和 claude-chat 一样，能立刻看到最新提交；但匿名每个出口 IP 每小时只有 60 次，公司里共用出口 IP 时容易被限流成 HTTP 403）；② `raw.githubusercontent.com`（不占 API 次数，CDN 最多晚几分钟）；③ 本机 `git` 浅取一个提交——GitHub 仓库先用 https 地址（公开仓库不需要密钥，也不会因为没连过 github.com 卡在 SSH 主机指纹上），不行再用设置里的地址（私有仓库用你已经配好的 SSH 密钥 / 凭据，插件自己不接触任何令牌）。
 - **发版要点**：每次改完 `npm run package`，把新的 `release/git-log-view.vsix` 和 `package.json` 里的版本号一起提交推送，别人才能检测到。
 - **设置**（机器级，工作区不能覆盖）：`gitLogView.update.enabled`（默认开）、`gitLogView.update.repository`、`gitLogView.update.branch`。
 
@@ -88,12 +88,12 @@ IDEA 风格的 Git，分两块：
 
 > 帮我安装这个 VS Code 插件：https://github.com/TomHusky/git-log-view
 
-AI 会读仓库根目录的 `AGENTS.md`（里面写好了步骤）：浅克隆仓库 → 运行 `install.sh`（Windows 是 `install.ps1`）→ 提示你重新加载窗口。仓库是私有的，克隆走你本机已有的 SSH 密钥 / 凭据，不需要给 AI 任何令牌。
+AI 会读仓库根目录的 `AGENTS.md`（里面写好了步骤）：浅克隆仓库 → 运行 `install.sh`（Windows 是 `install.ps1`）→ 提示你重新加载窗口。仓库是公开的，用 https 克隆，不需要任何密钥或令牌。
 
 ### 自己装
 
 ```bash
-git clone --depth 1 git@github.com:TomHusky/git-log-view.git && ./git-log-view/install.sh
+git clone --depth 1 https://github.com/TomHusky/git-log-view.git && ./git-log-view/install.sh
 # 或者已经有安装包：
 code --install-extension release/git-log-view.vsix
 ```
