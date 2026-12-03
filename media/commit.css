@@ -730,7 +730,10 @@ body.vscode-light .fi svg {
   gap: 1px;
 }
 
-.rhead:hover .badges {
+/* 悬停时只把 ↓ / ↑ 徽标收起来（数字挪到按钮上），改动数、冲突数一直显示 */
+.rhead:hover .badges .pill.down,
+.rhead:hover .badges .pill.up,
+.rhead:hover .badges .pill.err {
   display: none;
 }
 
@@ -808,6 +811,24 @@ body.vscode-light .fi svg {
 .act .icon {
   width: 14px;
   height: 14px;
+}
+
+/* 拉取 / 推送按钮上带数字：↓ 琥珀色、↑ 绿色 */
+.act:has(.n) {
+  width: auto;
+  gap: 2px;
+  padding: 0 5px 0 4px;
+}
+.act .n {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.act .n.down {
+  color: var(--c-behind);
+}
+.act .n.up {
+  color: var(--c-ahead);
 }
 
 .spin {

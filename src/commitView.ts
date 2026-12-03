@@ -119,6 +119,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         upstream: r.upstream,
         ahead: r.ahead,
         behind: r.behind,
+        unpublished: r.unpublished || undefined,
         busy: this.busyRoots.has(r.root),
         error: r.error,
         changes: r.changes.map((c) => ({ ...c, checked: this.model.isChecked(r.root, c), locked: this.model.isLocked(r.root, c) || undefined })),

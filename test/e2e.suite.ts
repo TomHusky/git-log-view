@@ -834,6 +834,10 @@ export async function run(): Promise<void> {
       await cv("pickMenu", "l:feature-x");
       await cvUntil((x) => x.heads.some((h) => h.startsWith("bulk feature-x")), "切到 feature-x");
       assert.equal(sh(fx.bulk, "branch", "--show-current"), "feature-x");
+      // 新分支还没推过（没有上游）：在上面提交一次，项目行照样显示还没推的 ↑1
+      addCommit(fx.bulk, "fx-local.txt", "feature-x local");
+      await api.changes.refresh();
+      await cvUntil((x) => x.heads.includes("bulk feature-x ↑1"), "没有上游的新分支显示还没推的提交数");
       await cv("clickBranch", fx.bulk);
       await cvUntil((x) => x.menu.open, "分支菜单弹出");
       await cv("pickMenu", "l:main");

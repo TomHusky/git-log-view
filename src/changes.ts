@@ -5,7 +5,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { getOperation, listConflicts } from "./conflicts";
-import { getHead, getStatus, getUpstreamTrack } from "./git";
+import { getHead, getStatus, getUpstreamTrack, gitOrNull } from "./git";
 import { RepoManager } from "./repos";
 import { REV_SCHEME, revUri } from "./revisionFs";
 import type { ConflictFile, OpInfo, WorkingChange } from "./shared/protocol";
@@ -17,6 +17,8 @@ interface RepoChanges {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** 分支还没有上游（从没推过）：ahead 是还没推到任何远程的提交数 */
+  unpublished: boolean;
   changes: WorkingChange[];
   /** 正在合并 / 变基 / 拣选 / 还原 */
   op: OpInfo | null;
@@ -157,6 +159,11 @@ export class ChangesModel implements vscode.Disposable {
           const [changes, head, op] = await Promise.all([getStatus(info.root), getHead(info.root), getOperation(info.root)]);
           const track = head.branch ? await getUpstreamTrack(info.root, head.branch) : null;
           const conflicts = changes.some((c) => c.status === "U") ? await listConflicts(info.root) : [];
+          // 分支没有上游（新建的本地分支、从没推过）：数一下有几个提交还不在任何远程上，项目行照样显示 ↑N
+          let unpublished = 0;
+          if (head.branch && (!track || track.gone) && (await gitOrNull(info.root, ["remote"]))?.trim()) {
+            unpublished = Number((await gitOrNull(info.root, ["rev-list", "--count", "HEAD", "--not", "--remotes"]))?.trim() || 0);
+          }
           // 还在冲突里的文件不算「可以重新打开」
           if (op) op.reopenable = op.reopenable.filter((p) => !conflicts.some((c) => c.path === p));
           return {
@@ -164,14 +171,15 @@ export class ChangesModel implements vscode.Disposable {
             label: info.label,
             branch: head.branch,
             upstream: track && !track.gone ? track.upstream : null,
-            ahead: track?.ahead ?? 0,
-            behind: track?.behind ?? 0,
+            ahead: track && !track.gone ? track.ahead : unpublished,
+            behind: track && !track.gone ? track.behind : 0,
+            unpublished: !!unpublished,
             changes,
             op,
             conflicts,
           };
         } catch (e) {
-          return { root: info.root, label: info.label, branch: null, upstream: null, ahead: 0, behind: 0, changes: [], op: null, conflicts: [], error: (e as Error).message };
+          return { root: info.root, label: info.label, branch: null, upstream: null, ahead: 0, behind: 0, unpublished: false, changes: [], op: null, conflicts: [], error: (e as Error).message };
         }
       }),
     );

@@ -423,13 +423,25 @@ function buildHead(r: RepoSnapshot, focused: boolean): Element[] {
     }
     if (r.changes.length) badges.appendChild(pill("chg", String(r.changes.length), plural(r.changes.length, "uncommitted change")));
     if (r.behind) badges.appendChild(pill("down", `↓${r.behind}`, `${r.behind} behind ${r.upstream} — click to update`, "update"));
-    if (r.ahead) badges.appendChild(pill("up", `↑${r.ahead}`, `${r.ahead} ahead of ${r.upstream} — click to push`, "push"));
+    if (r.ahead) badges.appendChild(pill("up", `↑${r.ahead}`, upTitle(r), "push"));
   }
   out.push(badges);
+  // 悬停时换成操作按钮：改动数、冲突数留着；落后 / 领先的数字直接写在拉取 / 推送按钮上
   const acts = el("span", "acts");
-  acts.append(actBtn("download", "Update (pull)", "update"), actBtn("upload", "Push…", "push"), actBtn("more", "More Actions…", "more"));
+  const update = actBtn("download", r.behind ? `Update (pull ${plural(r.behind, "commit")} from ${r.upstream})` : "Update (pull)", "update");
+  const push = actBtn("upload", r.ahead ? `Push… (${upTitle(r)})` : "Push…", "push");
+  if (r.behind && !r.busy) update.append(el("span", "n down", String(r.behind)));
+  if (r.ahead && !r.busy) push.append(el("span", "n up", String(r.ahead)));
+  acts.append(update, push, actBtn("more", "More Actions…", "more"));
   out.push(acts);
   return out;
+}
+
+/** ↑N 的说明：有上游时是领先几个；没上游（新分支）时是还没推到远程的几个 */
+function upTitle(r: RepoSnapshot): string {
+  return r.unpublished
+    ? `${plural(r.ahead, "commit")} not pushed yet — ${r.branch} has no upstream; click to push and set it`
+    : `${r.ahead} ahead of ${r.upstream} — click to push`;
 }
 
 function chip(name: IconName, label: string, act: string, n?: string, cls = ""): HTMLElement {

@@ -186,6 +186,8 @@ export interface RepoSnapshot {
   /** 相对上游领先 / 落后的提交数（上次 fetch 时的） */
   ahead: number;
   behind: number;
+  /** 分支还没有上游：ahead 是还没推到任何远程的提交数 */
+  unpublished?: boolean;
   /** 这个项目正在拉取 / 推送 / fetch */
   busy: boolean;
   error?: string;
