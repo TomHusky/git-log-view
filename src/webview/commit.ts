@@ -52,7 +52,7 @@ const persist: Persist = {
 };
 const save = (): void => vsc.setState(persist);
 
-let snap: CommitSnapshot = { repos: [], busy: false };
+let snap: CommitSnapshot = { repos: [], busy: false, syncBase: "", syncExclude: [] };
 /** 选中的行（和勾选是两回事：选中用来右键 / 回滚 / 看差异，勾选决定提交什么） */
 const selected = new Set<string>();
 let anchorKey = "";
@@ -132,12 +132,43 @@ const updateBtn = el("button", "update-btn");
 updateBtn.type = "button";
 updateBtn.hidden = true;
 updateBtn.addEventListener("click", () => send({ type: "installUpdate" }));
-// 工具栏最右边：从远程机器同步所有配过的项目（配过才出现；带文字，不会被当成刷新）
+// 工具栏最右边：从远程机器同步（带文字，不会被当成刷新）。左边 sync 同步全部；右边 ▾ 是全局配置（工作区地址、不同步的目录）。
+// 还没配：只有一个淡的 sync，点了就是填工作区地址
+const syncGroup = el("span", "tsplit");
 const syncAllBtn = el("button", "tbtn sync-all");
 syncAllBtn.type = "button";
-syncAllBtn.hidden = true;
 syncAllBtn.addEventListener("click", () => send({ type: "syncAll" }));
-toolbar.append(updateAllBtn, fetchBtn, refreshBtn, rollbackBtn, el("span", "tool-sep"), groupBtn, expandBtn, collapseBtn, el("span", "tool-spacer"), syncAllBtn, updateBtn);
+const syncMenuBtn = el("button", "tbtn sync-menu");
+syncMenuBtn.type = "button";
+syncMenuBtn.title = "Sync Settings (this workspace)";
+syncMenuBtn.appendChild(svgIcon(["M4 6.2l4 4 4-4"], "icon"));
+syncMenuBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openSyncMenu();
+});
+syncGroup.append(syncAllBtn, syncMenuBtn);
+toolbar.append(updateAllBtn, fetchBtn, refreshBtn, rollbackBtn, el("span", "tool-sep"), groupBtn, expandBtn, collapseBtn, el("span", "tool-spacer"), syncGroup, updateBtn);
+
+/** 工具栏 sync 旁边 ▾ 的菜单：全局（这个工作区）的同步设置 */
+function syncSettingsItems(): MenuItem[] {
+  const base = snap.syncBase;
+  const ex = snap.syncExclude;
+  return [
+    { value: "address", label: base ? "Workspace Remote Address…" : "Set Workspace Remote Address…", hint: base ? base.replace(/^[^@]*@/, "") : undefined, title: base || "Where this workspace is on the remote machine; projects use it by default" },
+    { value: "exclude", label: "Folders Not Synced…", hint: ex.length ? (ex.length > 2 ? `${ex.slice(0, 2).join(", ")} +${ex.length - 2}` : ex.join(", ")) : "none", title: ex.join(", ") },
+    ...(base ? [{ value: "clear", label: "Remove Workspace Address", separator: true, title: "Projects without their own address stop syncing; files here are untouched" }] : []),
+  ];
+}
+let syncMenu: PopupMenu | undefined;
+/** 点 ▾ 打开；再点一次收起；点外面 / 按 Esc / 切走窗口也收起（PopupMenu 自己处理） */
+function openSyncMenu(): void {
+  if (syncMenu?.isOpen) {
+    syncMenu.close();
+    return;
+  }
+  syncMenu = new PopupMenu({ anchor: syncMenuBtn, items: syncSettingsItems(), minWidth: 240, onPick: (v) => send({ type: "syncSettings", action: v as "address" | "exclude" | "clear" }) });
+  syncMenu.open();
+}
 
 // 聚焦时顶上的「‹ All projects」
 const crumb = el("div", "crumb");
@@ -488,7 +519,7 @@ function buildSyncCard(r: RepoSnapshot): HTMLElement | null {
   const host = r.sync!.host;
   const box = el("div", `sc ${c.kind === "dirty" ? "warn" : "bad"}`);
   const title = el("div", "t2");
-  title.append(icon("warning"), el("span", "", c.kind === "dirty" ? `${plural(c.files.length, "file")} you changed here will be overwritten` : c.kind === "blocked" ? `Can't sync: ${plural(c.total, "commit")} here ${c.total === 1 ? "isn't" : "aren't"} on ${host} yet` : `Can't sync from ${host}`));
+  title.append(icon("warning"), el("span", "", c.kind === "dirty" ? `${plural(c.files.length, "file")} you changed here will be overwritten` : c.kind === "blocked" ? `Can't sync: ${plural(c.total, "commit")} here ${c.total === 1 ? "isn't" : "aren't"} on ${host} yet` : c.missing ? `${r.label} isn't on ${host}` : `Can't sync from ${host}`));
   box.appendChild(title);
   const body = el("div", "b2");
   if (c.kind === "dirty") {
@@ -528,7 +559,8 @@ function buildSyncCard(r: RepoSnapshot): HTMLElement | null {
     const push = btn(c.pushed ? "Pushed ✓" : `Push ${plural(c.total, "Commit")}…`, "push", !c.pushed);
     if (c.pushed) push.disabled = true;
     bb.append(push, btn(c.copied ? "Copied ✓" : "Copy git pull", "copyPull"), btn("Check Again", "sync", !!(c.pushed && c.copied)), btn("Cancel", "cancel"));
-  } else bb.append(btn("Retry", "sync", true), btn("Edit Remote…", "configure"), btn("Cancel", "cancel"));
+  } else if (c.missing) bb.append(btn("Set Address…", "path", true), btn("Don't Sync", "remove"), btn("Retry", "sync"), btn("Cancel", "cancel"));
+  else bb.append(btn("Retry", "sync", true), btn("Edit Address…", r.sync!.own ? "path" : "workspace"), btn("Cancel", "cancel"));
   box.appendChild(bb);
   return box;
 }
@@ -697,9 +729,13 @@ function render(): void {
   fetchBtn.title = multi ? "Fetch All Projects" : "Fetch";
   updateAllBtn.disabled = fetchBtn.disabled = !snap.repos.length;
   const nSync = snap.repos.filter((r) => r.sync).length;
-  syncAllBtn.hidden = !nSync;
+  syncGroup.classList.toggle("setup", !nSync);
+  syncMenuBtn.hidden = !nSync && !snap.syncBase;
+  syncGroup.classList.toggle("solo", syncMenuBtn.hidden);
   syncAllBtn.replaceChildren(icon("sync"), el("span", "", "sync"), ...(nSync > 1 ? [el("span", "cnt2", String(nSync))] : []));
-  syncAllBtn.title = `Sync ${plural(nSync, "project")} from ${nSync === 1 ? "its remote machine" : "their remote machines"}`;
+  syncAllBtn.title = nSync
+    ? `Sync ${plural(nSync, "project")} from ${snap.syncBase ? snap.syncBase : nSync === 1 ? "its remote machine" : "their remote machines"}`
+    : "Sync from a remote machine: set where this workspace is on it (user@host:path)";
   syncAllBtn.disabled = snap.repos.some((r) => r.sync?.busy);
 
   // 面包屑、总览提示
@@ -1032,7 +1068,7 @@ const REPO_MENU: MenuItem[] = [
   { value: "terminal", label: "Open in Terminal" },
 ];
 
-/** 项目的菜单：配过同步时有「从 xx 同步 / 同步设置 / 取消同步」，没配过有「Sync from Remote…」 */
+/** 项目的菜单：在同步时有「从 xx 同步 / 这个项目自己的地址 / 不同步这个项目」（工作区地址不在这里，在工具栏 sync 旁边的 ▾），没在同步时有「Sync from Remote…」 */
 function repoMenu(root: string): MenuItem[] {
   const r = repoOf(root);
   const items = REPO_MENU.map((x) => ({ ...x }));
@@ -1040,10 +1076,11 @@ function repoMenu(root: string): MenuItem[] {
   const sync: MenuItem[] = r?.sync
     ? [
         { value: "s:sync", label: `Sync from ${r.sync.host}`, separator: true },
-        { value: "s:configure", label: "Sync Settings…" },
-        { value: "s:remove", label: "Remove Sync" },
+        { value: "s:path", label: r.sync.own ? "This Project's Address (Custom)…" : "This Project's Address…" },
+        { value: "s:remove", label: "Don't Sync This Project" },
       ]
-    : [{ value: "s:configure", label: "Sync from Remote…", separator: true }];
+    : // 工作区地址在工具栏 sync 旁边的 ▾ 里配；这里只管这个项目：关掉过的重新同步，没有工作区地址时给它单独配地址
+      [{ value: snap.syncBase ? "s:enable" : "s:path", label: snap.syncBase ? "Sync This Project" : "Sync from Remote…", separator: true }];
   items.splice(at, 0, ...sync);
   return items;
 }
@@ -1435,7 +1472,10 @@ function report(): unknown {
         },
       ]),
     ),
-    syncAllVisible: !syncAllBtn.hidden,
+    syncAllVisible: !syncGroup.classList.contains("setup"),
+    syncMenu: syncMenuBtn.hidden ? null : syncSettingsItems().map((i) => i.label),
+    syncMenuOpen: !!syncMenu?.isOpen,
+    repoMenus: Object.fromEntries(snap.repos.map((r) => [r.label, repoMenu(r.root).filter((i) => i.value.startsWith("s:")).map((i) => i.label)])),
     // 每个项目行悬停时的按钮（看推送 / 同步按钮在不在）
     acts: Object.fromEntries([...changesEl.querySelectorAll<HTMLElement>(".rhead")].map((h) => [h.querySelector(".pname")?.textContent, [...h.querySelectorAll<HTMLElement>(".acts .act")].map((a) => a.dataset.act ?? `sync:${a.dataset.sync}`)])),
     chips: [...changesEl.querySelectorAll<HTMLElement>(".repo.cur .abar .chip")].map((c) => c.textContent),
@@ -1553,7 +1593,13 @@ async function runTest(action: string, arg: unknown): Promise<void> {
       // 同步相关：{ root, action }（同步按钮 / 卡片上的按钮），action = "all" 时点工具栏的 sync
       const a = arg as { root: string; action: string };
       if (a.action === "all") syncAllBtn.click();
-      else {
+      else if (a.action === "menu") syncMenuBtn.click();
+      else if (a.action === "outside") {
+        // 在菜单外面按下鼠标（点列表空白处）
+        const t = changesEl;
+        t.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        t.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      } else {
         const btn = blocks.get(a.root)?.el.querySelector<HTMLElement>(`[data-sync="${a.action}"]`);
         if (btn) btn.click();
         else send({ type: "syncAction", root: a.root, action: a.action as SyncAction });

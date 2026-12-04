@@ -61,7 +61,7 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
     await vscode.commands.executeCommand(`${CommitViewProvider.viewId}.focus`);
     commitViewRef?.focusRepo(root);
   });
-  const syncs = new SyncController(context, log, () => changes.refresh());
+  const syncs = new SyncController(context, log, () => changes.refresh(), () => repos.list().map((r) => r.root));
   const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, (root) => provider.showRepo(root), updater, conflicts, syncs);
   commitViewRef = commitView;
   syncs.push = (root) => commitView.push(root, false);

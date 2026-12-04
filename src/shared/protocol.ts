@@ -185,10 +185,13 @@ export type SyncCard =
   | { kind: "dirty"; files: string[] }
   /** 本机有远程没有的提交：不能同步 */
   | { kind: "blocked"; commits: { hash: string; subject: string }[]; total: number; pushed?: boolean; copied?: boolean }
-  | { kind: "error"; message: string; hint?: string; cmd?: string };
+  /** missing：远程没有这个项目的目录 */
+  | { kind: "error"; message: string; hint?: string; cmd?: string; missing?: boolean };
 
 export interface RepoSync {
   src: string;
+  /** 这个项目单独设了路径（不是统一地址 + 文件夹名） */
+  own: boolean;
   /** 远程机器名（user@host 里的 host） */
   host: string;
   /** 上次同步的时间（毫秒）；没同步过为 null */
@@ -200,7 +203,8 @@ export interface RepoSync {
   attn: string | null;
 }
 
-export type SyncAction = "sync" | "overwrite" | "cancel" | "configure" | "remove" | "push" | "copyPull";
+/** enable：这个项目重新同步（关掉过的）；path：这个项目自己的地址；workspace：改工作区地址 */
+export type SyncAction = "sync" | "overwrite" | "cancel" | "enable" | "path" | "remove" | "push" | "copyPull" | "workspace";
 
 export interface RepoSnapshot {
   root: string;
@@ -230,6 +234,10 @@ export type RepoAction = "update" | "push" | "fetch" | "newBranch" | "log" | "te
 
 export interface CommitSnapshot {
   repos: RepoSnapshot[];
+  /** 工作区地址（从远程机器同步）；没配为 "" */
+  syncBase: string;
+  /** 不同步的目录 */
+  syncExclude: string[];
   /** 正在提交 / 推送 */
   busy: boolean;
 }
@@ -269,6 +277,8 @@ export type CommitToHost =
   /** 从远程机器同步：单个项目的操作 / 工具栏的全部同步 */
   | { type: "syncAction"; root: string; action: SyncAction }
   | { type: "syncAll" }
+  /** 工具栏 sync 旁边的 ▾：工作区地址 / 不同步的目录 / 去掉工作区地址 */
+  | { type: "syncSettings"; action: "address" | "exclude" | "clear" }
   | { type: "testReport"; report: unknown };
 
 /** 扩展 -> 「提交」视图 webview */

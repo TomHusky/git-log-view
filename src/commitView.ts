@@ -116,6 +116,8 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   private snapshot(): CommitSnapshot {
     return {
       busy: this.busy,
+      syncBase: this.syncs.base,
+      syncExclude: this.syncs.excludeList,
       repos: this.model.list().map((r) => ({
         root: r.root,
         label: r.label,
@@ -265,8 +267,14 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           case "cancel":
             this.syncs.cancel(m.root);
             break;
-          case "configure":
-            await this.syncs.configure(m.root, label);
+          case "enable":
+            await this.syncs.enable(m.root, label);
+            break;
+          case "path":
+            await this.syncs.editPath(m.root, label);
+            break;
+          case "workspace":
+            await this.syncs.editWorkspace((root) => this.label(root), m.root);
             break;
           case "remove":
             await this.syncs.remove(m.root);
@@ -281,7 +289,14 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         break;
       }
       case "syncAll":
-        await this.syncs.syncAll((root) => this.label(root));
+        // 还没配工作区地址、也没有项目配过：sync 按钮就是配置入口
+        if (!this.syncs.configuredRoots.length) await this.syncs.editWorkspace((root) => this.label(root));
+        else await this.syncs.syncAll((root) => this.label(root));
+        break;
+      case "syncSettings":
+        if (m.action === "address") await this.syncs.editWorkspace((root) => this.label(root));
+        else if (m.action === "clear") await this.syncs.clearWorkspace();
+        else await vscode.commands.executeCommand("workbench.action.openSettings", "gitLogView.sync.exclude");
         break;
       case "testReport":
         this.testWaiter?.(m.report);

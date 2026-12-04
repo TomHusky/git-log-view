@@ -36,6 +36,13 @@ export function parseSrc(src: string): Remote | null {
   return null;
 }
 
+/** 工作区地址（工作区目录在远程的位置）+ 项目相对工作区的路径 = 这个项目在远程的位置；rel 为空 = 工作区就是这个项目 */
+export function projectSrc(base: string, rel: string): string {
+  const b = base.trim().replace(/\/+$/, "");
+  const r = rel.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  return r ? `${b}/${r}` : b;
+}
+
 /** 远程机器的名字（user@host 里的 host），本机路径时是 "this machine" */
 export function hostName(src: string): string {
   const r = parseSrc(src);
@@ -108,6 +115,8 @@ export interface SyncRecord {
   files: Record<string, [number, number]>;
   /** 上次同步的时间（毫秒） */
   at: number;
+  /** 从哪同步的（地址换了，这份记录就不作数） */
+  src?: string;
 }
 
 /** 简单的通配：* 匹配除 / 以外的任意字符，? 一个字符 */
@@ -205,7 +214,7 @@ export type Check =
   | { kind: "ok"; plan: Plan }
   | { kind: "dirty"; plan: Plan; files: string[] }
   | { kind: "blocked"; commits: { hash: string; subject: string }[]; total: number }
-  | { kind: "error"; message: string; hint?: string; cmd?: string };
+  | { kind: "error"; message: string; hint?: string; cmd?: string; missing?: boolean };
 
 /** 把连不上 / 找不到目录这类报错翻成一句好懂的话，附上怎么解决 */
 export function explainError(e: unknown, cfg: SyncConfig): Check {
@@ -216,9 +225,9 @@ export function explainError(e: unknown, cfg: SyncConfig): Check {
   if (/command not found/.test(raw) && /rsync/.test(raw)) return { kind: "error", message: "rsync is not installed on this machine", hint: process.platform === "win32" ? "Install it (for example through WSL or MSYS2) and make sure rsync is on PATH." : "Install rsync and try again." };
   if (/Permission denied \(publickey/.test(raw)) return { kind: "error", message: line, hint: "Set up an SSH key once:", cmd: `ssh-copy-id ${host}` };
   if (/Host key verification failed/.test(raw)) return { kind: "error", message: line, hint: `Connect once in a terminal to trust ${hostName(cfg.src)}:`, cmd: `ssh ${host}` };
-  if (/Could not resolve hostname|Name or service not known|nodename nor servname/.test(raw)) return { kind: "error", message: line, hint: "Check the address in Edit Remote…" };
+  if (/Could not resolve hostname|Name or service not known|nodename nor servname/.test(raw)) return { kind: "error", message: line, hint: "Check the remote address." };
   if (/Connection refused|timed out|No route to host|Network is unreachable/.test(raw)) return { kind: "error", message: line, hint: `Check that ${hostName(cfg.src)} is on and Remote Login (SSH) is enabled.` };
-  if (/No such file or directory|can't cd|cannot change/.test(raw)) return { kind: "error", message: line, hint: `The folder doesn't exist on ${hostName(cfg.src)}; check the path in Edit Remote…` };
+  if (/No such file or directory|can't cd|cannot change/.test(raw)) return { kind: "error", message: `${r?.path ?? cfg.src} doesn't exist there.`, hint: "Set this project's path if it's somewhere else there, or stop syncing it.", missing: true };
   if (/not a git repository/.test(raw)) return { kind: "error", message: line, hint: "The remote folder is not a git repository." };
   return { kind: "error", message: line };
 }
@@ -226,6 +235,7 @@ export function explainError(e: unknown, cfg: SyncConfig): Check {
 export async function checkSync(root: string, cfg: SyncConfig, rec: SyncRecord | null): Promise<Check> {
   const remote = parseSrc(cfg.src);
   if (!remote) return { kind: "error", message: `Not a valid remote: ${cfg.src}`, hint: "Use user@host:path, e.g. luowj@luowj-mac:~/work/project" };
+  if (!remote.host && !fs.existsSync(expandHome(remote.path))) return explainError(new RunError("No such file or directory", "No such file or directory"), cfg);
   // 1. 连得上、远程是个仓库：拿远程各分支指向的提交
   try {
     await remoteGit(remote, ["for-each-ref", "--format=%(objectname)", "refs/heads"]);
@@ -274,8 +284,27 @@ export async function checkSync(root: string, cfg: SyncConfig, rec: SyncRecord |
     // 第一次同步：本机没提交的改动都算你的（本机还不是仓库时没有）
     edited = await getStatus(root).then((cs) => cs.map((c) => c.path), () => []);
   }
-  const files = edited.filter((p) => touched.has(p)).sort();
+  let files = edited.filter((p) => touched.has(p)).sort();
+  // 内容其实一样、只是修改时间不同的不算（比如本机提交推上去、远程 pull 下来的文件）：两边各算一次内容哈希比一下
+  const same = await sameContent(root, remote, files.filter((p) => plan.updated.includes(p)).slice(0, 500));
+  files = files.filter((p) => !same.has(p));
   return files.length ? { kind: "dirty", plan, files } : { kind: "ok", plan };
+}
+
+/** 两边内容完全相同的文件（git hash-object 比较）；算不出来就当都不同 */
+async function sameContent(root: string, remote: Remote, files: string[]): Promise<Set<string>> {
+  const same = new Set<string>();
+  if (!files.length || files.some((f) => f.includes("\n"))) return same;
+  const input = files.join("\n") + "\n";
+  try {
+    const [here, there] = await Promise.all([git(root, ["hash-object", "--stdin-paths"], { input }), remoteGit(remote, ["hash-object", "--stdin-paths"], input)]);
+    const a = here.trim().split("\n");
+    const b = there.trim().split("\n");
+    if (a.length === files.length && b.length === files.length) files.forEach((f, i) => a[i] === b[i] && same.add(f));
+  } catch {
+    // 某个文件读不了之类：保守处理，照常问
+  }
+  return same;
 }
 
 // ---------------------------------------------------------------- 执行

@@ -1423,3 +1423,31 @@ body.vscode-light .fi svg {
   opacity: 0.6;
   cursor: default;
 }
+
+/* 工具栏 sync + ▾（全局同步设置）连成一个按钮 */
+.tsplit {
+  display: inline-flex;
+  flex: none;
+}
+.tsplit:not(.solo) .tbtn.sync-all {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.tsplit .tbtn.sync-menu {
+  padding: 0 3px;
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.tsplit .tbtn.sync-menu .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.2;
+}
+/* 还没配同步：淡一点，点了就是配置 */
+.tsplit.setup .tbtn {
+  opacity: 0.6;
+}
+.tsplit.setup .tbtn:hover {
+  opacity: 1;
+}

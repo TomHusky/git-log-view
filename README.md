@@ -46,13 +46,15 @@ IDEA 风格的 Git，分两块：
 
 代码只在远程机器上改、本机只是一份镜像时用：用 `rsync -az --delete` 把远程目录**连同 .git** 整个同步过来，分支、HEAD、暂存区、未提交的改动、新增和删除的文件都和远程一样。
 
-- **配置**：项目行 ⋯ → **Sync from Remote…**，填 `user@host:路径`（只走 SSH 密钥 / ssh-agent / 钥匙串，不会弹窗要密码），再勾不同步的目录（默认 `node_modules`、`dist`、`out`、`target`，本机这些目录原样保留，不会被删）。配置存在本机，不进代码仓库；⋯ 里还有 Sync Settings… 改地址 / 排除项、Remove Sync。
+- **配置（按工作区配一次）**：工具栏最右边的 **sync ▾**——还没配时点 sync，填**当前工作区目录在远程机器上的位置**，如 `user@host:~/work`（只走 SSH 密钥 / ssh-agent / 钥匙串，不会弹窗要密码）。工作区里的项目默认都用它：`<工作区地址>/<项目相对工作区的路径>`（工作区本身就是这个项目时，就是工作区地址本身），不用一个个配。工作区地址存在本机的工作区状态里，不进代码仓库，每个工作区各配各的。
+- **全局设置都在 sync 旁边的 ▾**：Workspace Remote Address…（改工作区地址）、Folders Not Synced…（打开设置）、Remove Workspace Address。每个项目的 ⋯ 里只有项目自己的：**This Project's Address…**（设了就优先用它，清空回到工作区地址）、**Don't Sync This Project**（只关这一个，关掉后 ⋯ 里 Sync This Project 重新打开）。没有工作区地址时，项目 ⋯ → Sync from Remote… 只给这个项目配地址。远程没有的项目同步时会说明「xx isn't on host」并给 Set Address… / Don't Sync，工具栏全部同步时单独列出来、不算出错。
+- 不同步的目录在设置 `gitLogView.sync.exclude`（默认 `node_modules`、`dist`、`out`、`target`，本机这些目录原样保留，不会被删）。
 - **同步**：配过的项目悬停整行有同步按钮（一台显示器 + 向下的箭头），展开后操作条上有「Sync · 5m ago」；工具栏最右边的 **sync** 把所有配过的项目挨个同步。分支名后面的小显示器表示这个项目配过同步（刚同步完绿色，需要你处理时琥珀色加个点）。
 - **没风险就直接同步，有风险才停下来**：
   - 平时：直接同步，项目行底部一条细进度线，同步按钮上写进度，完成后一句通知；
-  - 上次同步之后你在本机改过、这次会被覆盖的文件：问一句（列出文件），Overwrite and Sync / Cancel——同步过来的远程未提交改动不算「你改的」（同步时记下每个文件的大小和修改时间，之后比对）；
+  - 上次同步之后你在本机改过、这次会被覆盖的文件：问一句（列出文件），Overwrite and Sync / Cancel——同步过来的远程未提交改动不算「你改的」（同步时记下每个文件的大小和修改时间，之后比对），两边内容其实一样、只是修改时间不同的也不算（比较内容哈希）；
   - 本机有远程没有的提交：**不能同步**（会丢），给出 Push / Copy git pull（在远程机器上 `git pull` 的命令）/ Check Again；
-  - 连不上 / 目录不对：一句原因 + 怎么配 SSH 密钥（`ssh-copy-id`）、Retry / Edit Remote…；
+  - 连不上 / 目录不对：一句原因 + 怎么配 SSH 密钥（`ssh-copy-id`）、Retry / Edit Address…；
   - 工具栏 sync：没风险的直接同步，要你处理的跳过并在项目行上标出来，最后一条通知汇总。
 - 远程那边提交、推送之后，本机点同步就跟上了；在本机提交的话，要先推送、再在远程 `git pull`。同步时会暂停这个项目的后台自动 Fetch，避免两边同时写 .git。
 - macOS / Linux 自带 rsync；Windows 需要先装 rsync（比如通过 WSL / MSYS2）。
@@ -161,7 +163,7 @@ npm run gen:icons      # 重新生成文件图标数据（改了 scripts/gen-fil
 | `src/changes.ts` | 未提交的改动：git status、勾选状态、文件监听刷新、HEAD ↔ 工作区 diff |
 | `src/commitView.ts` | 左侧提交视图的宿主端：改动快照、勾选、回滚、提交 / 修订 / 推送确认与错误提示，项目行上的拉取 / 推送 / fetch / 切分支、全部更新 |
 | `src/sync.ts` | 从远程机器同步：同步前检查（连不上 / 本机有远程没有的提交 / 会覆盖本机改过的文件）、rsync 预演和执行、上次同步的记录 |
-| `src/syncController.ts` | 同步的宿主端：每个项目的配置、状态和进度、配置输入框、全部同步 |
+| `src/syncController.ts` | 同步的宿主端：工作区地址 + 项目自己的地址 / 不同步、状态和进度、配置输入框、全部同步 |
 | `src/autoFetch.ts` | 后台自动 fetch：定时 + 切回窗口时，静默、失败退避 |
 | `src/gitTask.ts` | Git Log 面板和提交视图共用：git 操作的进度和出错提示、推送前确认、常见报错翻成人话 |
 | `src/webview/commit.ts` | 提交视图界面：改动列表、勾选、分组、右键菜单、提交信息区、合并 / 变基横幅 |

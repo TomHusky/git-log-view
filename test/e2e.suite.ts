@@ -1070,7 +1070,7 @@ export async function run(): Promise<void> {
 
   await step("从远程机器同步：没风险直接同步；本机改过会被覆盖要问；本机有远程没有的提交不让同步；连不上给原因；工具栏 sync；推送按钮只在有要推的提交时出现", async () => {
     interface SR { busy: string | null; card: string | null; cardText: string; attn: string | null; last: number | null }
-    type CR2 = CommitReport & { sync: Record<string, SR>; syncAllVisible: boolean; acts: Record<string, string[]>; chips: string[] };
+    type CR2 = CommitReport & { sync: Record<string, SR>; syncAllVisible: boolean; syncMenu: string[] | null; syncMenuOpen: boolean; repoMenus: Record<string, string[]>; acts: Record<string, string[]>; chips: string[] };
     const cv = (action: string, arg?: unknown): Promise<CR2> => api.commitView.testCommand(action, arg, 30000) as Promise<CR2>;
     const cvUntil = async (pred: (r: CR2) => boolean, what: string, timeout = 30000): Promise<CR2> => {
       const t0 = Date.now();
@@ -1085,6 +1085,7 @@ export async function run(): Promise<void> {
     const game = fx.game;
     const label = "game-server";
     const remote = path.join(path.dirname(game), "game-server-remote");
+    const shared = path.join(path.dirname(game), "remote-machine");
     const sh = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd }).toString().trim();
     // 「远程机器上的项目」：从本机克隆一份（测试里用本机目录代替 user@host:path）
     execFileSync("git", ["clone", "-q", game, remote]);
@@ -1097,6 +1098,9 @@ export async function run(): Promise<void> {
       assert.ok(!r.acts.bulk.includes("push"), `bulk 没有要推的：${r.acts.bulk}`);
       assert.ok(!r.acts[label].includes("sync:sync"));
       assert.equal(r.syncAllVisible, false);
+      // 还没配：工具栏只有一个淡的 sync（点了填工作区地址），没有 ▾；项目菜单里只有这个项目自己的「Sync from Remote…」
+      assert.equal(r.syncMenu, null);
+      assert.deepEqual(r.repoMenus[label], ["Sync from Remote…"]);
 
       await api.syncs.useConfig(game, { src: remote, exclude: ["node_modules", "dist", "out", "target"] });
       r = await cvUntil((x) => !!x.sync[label] && x.syncAllVisible && x.acts[label].includes("sync:sync"), "配置后出现同步按钮和工具栏 sync");
@@ -1160,20 +1164,88 @@ export async function run(): Promise<void> {
       await api.syncs.useConfig(game, { src: path.join(path.dirname(game), "no-such-dir"), exclude: [] });
       await cv("syncAct", { root: game, action: "sync" });
       r = await cvUntil((x) => idle(x) && x.sync[label].card === "error", "远程目录不对：给出原因");
-      assert.match(r.sync[label].cardText, /Can't sync from this machine/);
+      assert.match(r.sync[label].cardText, /game-server isn't on this machine/);
 
       // 工具栏 sync：有问题的跳过并标出来
       await cv("syncAct", { root: game, action: "all" });
       r = await cvUntil((x) => idle(x) && !!x.sync[label].attn, "全部同步：有问题的项目标出原因");
-      assert.equal(r.sync[label].attn, "can't connect");
+      assert.equal(r.sync[label].attn, "not on this machine");
       if (process.env.GLV_SHOT_DIR) {
         await cv("focus", []);
         await sleep(600);
         await screenshot("sync-overview-dark");
       }
-    } finally {
+
+      // 工作区地址：配一次，工作区里的项目默认都用它（<地址>/<项目相对工作区的路径>）；远程没有的项目单独列出来，可以不同步它
+      const wsRoot = api.syncs.workspaceRoot()!;
+      const rel = path.relative(wsRoot, game);
+      assert.ok(rel && !rel.startsWith(".."), `测试项目在工作区目录下：${wsRoot} / ${game}`);
+      fs.mkdirSync(path.dirname(path.join(shared, rel)), { recursive: true });
+      execFileSync("git", ["clone", "-q", game, path.join(shared, rel)]);
       await api.syncs.useConfig(game, undefined);
+      await api.syncs.setBase(shared);
+      r = await cvUntil((x) => Object.keys(x.sync).length > 1 && !!x.sync[label] && x.syncAllVisible, "工作区地址：工作区里的项目都能同步");
+      const others = Object.keys(r.sync).filter((k) => k !== label);
+      // 全局配置在工具栏 sync 旁边的 ▾ 里，项目菜单里只有项目自己的
+      assert.deepEqual(r.syncMenu, ["Workspace Remote Address…", "Folders Not Synced…", "Remove Workspace Address"]);
+      // ▾ 菜单：点开；点外面收起；再点 ▾ 也收起
+      await cv("syncAct", { root: "", action: "menu" });
+      assert.equal((await cv("report")).syncMenuOpen, true, "点 ▾ 打开");
+      await cv("syncAct", { root: "", action: "outside" });
+      assert.equal((await cv("report")).syncMenuOpen, false, "点外面收起");
+      await cv("syncAct", { root: "", action: "menu" });
+      assert.equal((await cv("report")).syncMenuOpen, true);
+      await cv("syncAct", { root: "", action: "menu" });
+      assert.equal((await cv("report")).syncMenuOpen, false, "再点 ▾ 收起");
+      assert.deepEqual(r.repoMenus[label], ["Sync from this machine", "This Project's Address…", "Don't Sync This Project"]);
+      assert.equal(api.syncs.config(game)?.src, `${shared}/${rel.split(path.sep).join("/")}`);
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && (x.sync[label].card !== null || (x.sync[label].last ?? 0) > 0), "统一地址：第一次同步");
+      if (r.sync[label].card === "dirty") {
+        await cv("syncAct", { root: game, action: "overwrite" });
+        r = await cvUntil((x) => idle(x) && x.sync[label].card === null && (x.sync[label].last ?? 0) > 0, "覆盖后同步完成");
+      }
+      assert.equal(r.sync[label].card, null, JSON.stringify(r.sync[label]));
+      await cv("syncAct", { root: game, action: "all" });
+      r = await cvUntil((x) => Object.values(x.sync).every((v) => !v.busy) && others.every((o) => x.sync[o].attn !== null), "全部同步：远程没有的项目标出来");
+      assert.equal(r.sync[label].card, null, "game-server 同步成功");
+      for (const o of others) assert.equal(r.sync[o].attn, "not on this machine", `${o}: ${JSON.stringify(r.sync[o])}`);
+      // 展开远程没有的项目：卡片说明并给「Set Address… / Don't Sync」
+      const other = others[0];
+      const otherRoot = api.repos.list().find((x) => x.label === other)!.root;
+      await cv("focus", otherRoot);
+      r = await cvUntil((x) => /Set Address…/.test(x.sync[other].cardText), "远程没有的项目：卡片");
+      assert.match(r.sync[other].cardText, /isn't on this machine.*doesn't exist there.*Set Address…Don't Sync/);
+      if (process.env.GLV_SHOT_DIR) {
+        await sleep(400);
+        await screenshot("sync-missing-dark");
+      }
+      // 不同步这个项目：它的同步按钮消失，别的不受影响
+      await cv("syncAct", { root: otherRoot, action: "remove" });
+      r = await cvUntil((x) => !x.sync[other], "不同步这个项目");
+      assert.ok(r.sync[label], "game-server 还在同步");
+      assert.equal(api.syncs.config(otherRoot), undefined);
+      assert.deepEqual(r.repoMenus[other], ["Sync This Project"]);
+      // 重新同步它：又用回工作区地址
+      await cv("syncAct", { root: otherRoot, action: "enable" });
+      r = await cvUntil((x) => !!x.sync[other] && !x.sync[other].busy && x.sync[other].card === "error", "重新同步这个项目");
+      assert.ok(api.syncs.config(otherRoot)?.src.startsWith(shared));
+      // 项目自己配了地址：用项目自己的，不用工作区地址
+      await api.syncs.useConfig(game, { src: remote, exclude: [] });
+      assert.equal(api.syncs.config(game)?.src, remote);
+      r = await cvUntil((x) => !!x.sync[label], "项目自己的地址");
+      // 去掉工作区地址：没有自己地址的项目都不同步了，自己配了地址的不受影响
+      await api.syncs.clearWorkspace();
+      r = await cvUntil((x) => Object.keys(x.sync).length === 1 && !!x.sync[label], "去掉工作区地址后只剩自己配了地址的项目");
+      assert.deepEqual(r.syncMenu, ["Set Workspace Remote Address…", "Folders Not Synced…"]);
+      await api.syncs.setBase(shared);
+      await api.syncs.useConfig(game, undefined);
+      assert.equal(api.syncs.config(game)?.src, `${shared}/${rel.split(path.sep).join("/")}`, "清掉后回到工作区地址");
+    } finally {
+      await api.syncs.setBase(undefined);
+      for (const x of api.repos.list()) await api.syncs.useConfig(x.root, undefined);
       fs.rmSync(remote, { recursive: true, force: true });
+      fs.rmSync(shared, { recursive: true, force: true });
       await api.changes.refresh();
     }
   });

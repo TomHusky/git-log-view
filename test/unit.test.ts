@@ -38,7 +38,7 @@ import {
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import * as http from "node:http";
 import { maybeWelcome } from "../src/welcome";
-import { checkSync, hostName, parseItem, parseSrc, runSync } from "../src/sync";
+import { checkSync, hostName, parseItem, parseSrc, projectSrc, runSync } from "../src/sync";
 import { diffLines, merge3, splitLines, type Hunk } from "../src/shared/merge3";
 import { abortOperation, acceptSide, continueRebase, getOperation, inCommitOperation, listConflicts, readMergeInput, reopenConflict, saveResolved } from "../src/conflicts";
 import { downloadVsix, fetchRemoteVersion, githubRepo, gitUrls, isNewer, parseVersion, readRemoteFile } from "../src/update";
@@ -992,6 +992,10 @@ test("同步：解析远程地址、rsync 逐项输出", () => {
   assert.equal(parseSrc("luowj@mac"), null);
   assert.equal(parseSrc("proj"), null);
   assert.equal(hostName("luowj@luowj-mac:~/x"), "luowj-mac");
+  assert.equal(projectSrc("luowj@mac:~/work/", "game-server"), "luowj@mac:~/work/game-server");
+  assert.equal(projectSrc(" /tmp/r ", "a"), "/tmp/r/a");
+  assert.equal(projectSrc("h:~/work", "server\\game"), "h:~/work/server/game");
+  assert.equal(projectSrc("h:~/work/game/", ""), "h:~/work/game", "工作区就是这个项目");
   // macOS 自带的 openrsync 和 GNU rsync 的格式
   assert.deepEqual(parseItem(">f+++++++ sub/b.txt"), ["A", "sub/b.txt"]);
   assert.deepEqual(parseItem(">f.st...... src/a b.java"), ["M", "src/a b.java"]);
@@ -1057,10 +1061,19 @@ test("同步：没风险直接同步；本机改过会被覆盖的文件要问�
   // 远程把它拉过去之后就可以同步了
   await git(remote, ["checkout", "--", "."]);
   await git(remote, ["pull", "-q", "--ff-only", local, "main"]);
+  // 远程那份的修改时间和本机不同（pull 晚了几秒），内容一样：不算「你在本机改过」，直接同步
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(remote, "local.txt"), later, later);
   c = await checkSync(local, cfg, rec);
-  assert.notEqual(c.kind, "blocked", JSON.stringify(c));
+  assert.equal(c.kind, "ok", JSON.stringify(c));
+  // 内容真不一样时照常要问
+  write(remote, "local.txt", "changed on remote\n");
+  c = await checkSync(local, cfg, rec);
+  assert.equal(c.kind, "dirty", JSON.stringify(c));
+  assert.deepEqual(c.kind === "dirty" && c.files, ["local.txt"]);
 
   // 远程目录不对：一句话说明
   c = await checkSync(local, { src: path.join(base, "nope"), exclude: [] }, rec);
   assert.equal(c.kind, "error");
+  assert.ok(c.kind === "error" && c.missing, JSON.stringify(c));
 });
