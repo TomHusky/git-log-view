@@ -4,6 +4,8 @@
 // 工作区里的项目默认用它：<工作区地址>/<项目文件夹名>；
 // 项目自己设了地址就用项目自己的（存在本机 globalState），不想同步的项目可以单独关掉。
 // 原则：没风险就直接同步，有风险才停下来——会覆盖你在本机改过的文件时问一句，本机有远程没有的提交时不让同步。
+// 登录：默认用 SSH 密钥；也可以给某台机器（user@host）存登录密码——存在 VS Code 的 SecretStorage（macOS 钥匙串 /
+// Windows 凭据管理器 / Linux 密钥环），不进 settings.json，所有工作区共用。哪些机器存过密码另记一份名单（只有 user@host）。
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -16,6 +18,11 @@ import { checkSync, DEFAULT_EXCLUDE, hostName, parseSrc, projectSrc, pullCommand
 const CONFIG_KEY = "sync.configs";
 /** 工作区地址（workspaceState） */
 const WS_KEY = "sync.workspaceRemote";
+/** 存过登录密码的机器（user@host 的名单，globalState；密码本身在 SecretStorage） */
+const PW_HOSTS_KEY = "sync.passwordHosts";
+const secretKey = (login: string): string => `sync.password:${login}`;
+/** 地址里的 user@host（本机路径为 undefined） */
+const loginOf = (src: string): string | undefined => parseSrc(src)?.host ?? undefined;
 
 interface Override {
   src?: string;
@@ -98,6 +105,77 @@ export class SyncController implements vscode.Disposable {
     if (o?.off) return undefined;
     const src = o?.src ?? this.defaultSrc(root);
     return src ? { src, exclude: o?.exclude ?? this.exclude } : undefined;
+  }
+
+  // ------------------------------------------------------------ 登录密码
+
+  /** 要同步的远程机器（user@host），工作区地址的排第一 */
+  get hosts(): string[] {
+    const all = [this.base, ...this.configuredRoots.map((r) => this.config(r)!.src)].map((s) => (s ? loginOf(s) : undefined));
+    return [...new Set(all.filter((x): x is string => !!x))];
+  }
+
+  hasPassword(login: string): boolean {
+    return this.context.globalState.get<string[]>(PW_HOSTS_KEY, []).includes(login);
+  }
+
+  private async password(src: string): Promise<string | undefined> {
+    const login = loginOf(src);
+    if (!login || !this.hasPassword(login)) return undefined;
+    try {
+      return (await this.context.secrets.get(secretKey(login))) || undefined;
+    } catch (e) {
+      this.log.appendLine(`[sync] can't read the saved password for ${login}: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  }
+
+  private async savePassword(login: string, pw: string | undefined): Promise<void> {
+    if (pw) await this.context.secrets.store(secretKey(login), pw);
+    else await this.context.secrets.delete(secretKey(login));
+    const list = this.context.globalState.get<string[]>(PW_HOSTS_KEY, []).filter((x) => x !== login);
+    await this.context.globalState.update(PW_HOSTS_KEY, pw ? [...list, login] : list);
+  }
+
+  /**
+   * 输入 / 修改 / 去掉某台机器的登录密码。root：从哪个项目的卡片点进来的（用它的机器，存好后马上重新同步它）；
+   * 没有 root（工具栏 ▾）：只有一台机器直接问，多台先选
+   */
+  async editPassword(root?: string): Promise<void> {
+    let login = root ? loginOf(this.config(root)?.src ?? "") : undefined;
+    if (!login) {
+      const hosts = this.hosts;
+      if (!hosts.length) {
+        void vscode.window.showInformationMessage("Set a remote address first (user@host:path) — the password is for that machine.");
+        return;
+      }
+      login =
+        hosts.length === 1
+          ? hosts[0]
+          : (await vscode.window.showQuickPick(hosts.map((h) => ({ label: h, description: this.hasPassword(h) ? "password saved" : "" })), { title: "Password for which machine?" }))?.label;
+      if (!login) return;
+    }
+    const saved = this.hasPassword(login);
+    const v = await vscode.window.showInputBox({
+      title: `Login password for ${login}`,
+      prompt: `Used to sync from ${login} instead of an SSH key. Saved in your system keychain (not in settings), shared by all workspaces.${saved ? " Leave empty to remove the saved password." : ""}`,
+      placeHolder: saved ? "A password is saved — type a new one, or leave empty to remove it" : "Password",
+      password: true,
+      ignoreFocusOut: true,
+    });
+    if (v === undefined || (!v && !saved)) return;
+    await this.savePassword(login, v || undefined);
+    // 这台机器上因为登录失败停下来的项目：卡片作废
+    for (const r of this.configuredRoots) {
+      const s = this.state(r);
+      if (s.card?.kind === "error" && s.card.auth && loginOf(this.config(r)!.src) === login) {
+        s.card = null;
+        s.attn = null;
+      }
+    }
+    this._onDidChange.fire();
+    vscode.window.setStatusBarMessage(v ? `$(key) Password saved for ${login}` : `$(key) Password removed for ${login}`, 4000);
+    if (v && root) await this.sync(root);
   }
 
   /** 这个项目单独设了路径 */
@@ -271,8 +349,8 @@ export class SyncController implements vscode.Disposable {
 
   /** 同步一个项目：先查；没风险直接同步；有风险停下来显示卡片。overwrite：已经确认覆盖本机改过的文件 */
   async sync(root: string, opts: { overwrite?: boolean; quiet?: boolean } = {}): Promise<SyncOutcome> {
-    const cfg = this.config(root);
-    if (!cfg) return "none";
+    const plain = this.config(root);
+    if (!plain) return "none";
     const s = this.state(root);
     if (s.busy) return "busy";
     s.busy = "checking";
@@ -280,6 +358,7 @@ export class SyncController implements vscode.Disposable {
     s.attn = null;
     s.pct = 0;
     this._onDidChange.fire();
+    const cfg: SyncConfig = { ...plain, password: await this.password(plain.src) };
     const host = hostName(cfg.src);
     let check: Check;
     try {
@@ -292,13 +371,13 @@ export class SyncController implements vscode.Disposable {
       s.busy = null;
       s.card =
         check.kind === "error"
-          ? { kind: "error", message: check.message, hint: check.hint, cmd: check.cmd, missing: check.missing }
+          ? { kind: "error", message: check.message, hint: check.hint, cmd: check.cmd, missing: check.missing, auth: check.auth }
           : check.kind === "blocked"
             ? { kind: "blocked", commits: check.commits, total: check.total }
             : { kind: "dirty", files: (check as { files: string[] }).files };
       if (opts.quiet) {
         // 全部同步时：卡片留着（展开项目就看到原因），项目行上再标个点
-        s.attn = check.kind === "error" ? (check.missing ? `not on ${host}` : "can't connect") : check.kind === "blocked" ? `${check.total} commit${check.total === 1 ? "" : "s"} here not on ${host}` : `${(check as { files: string[] }).files.length} file${(check as { files: string[] }).files.length === 1 ? "" : "s"} you changed here`;
+        s.attn = check.kind === "error" ? (check.missing ? `not on ${host}` : check.auth === "password" ? "password rejected" : check.auth ? "can't log in" : "can't connect") : check.kind === "blocked" ? `${check.total} commit${check.total === 1 ? "" : "s"} here not on ${host}` : `${(check as { files: string[] }).files.length} file${(check as { files: string[] }).files.length === 1 ? "" : "s"} you changed here`;
       }
       this._onDidChange.fire();
       return check.kind === "dirty" ? "dirty" : check.kind;
@@ -343,8 +422,22 @@ export class SyncController implements vscode.Disposable {
     const done: string[] = [];
     const skipped: string[] = [];
     const absent: string[] = [];
+    /** 密码被拒的机器：同一台上的其它项目不再试（每个都用错密码登一次，容易把账号锁了） */
+    const rejected = new Map<string, SyncCard>();
     for (const root of this.configuredRoots) {
+      const login = loginOf(this.config(root)!.src);
+      const bad = login && rejected.get(login);
+      if (bad) {
+        const s = this.state(root);
+        s.card = { ...bad };
+        s.attn = "password rejected";
+        this._onDidChange.fire();
+        skipped.push(`${label(root)} (password rejected)`);
+        continue;
+      }
       const r = await this.sync(root, { quiet: true });
+      const card = this.state(root).card;
+      if (login && card?.kind === "error" && card.auth === "password") rejected.set(login, card);
       const c = this.state(root).card;
       if (r === "done") done.push(label(root));
       else if (c?.kind === "error" && c.missing) absent.push(label(root));

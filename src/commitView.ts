@@ -118,6 +118,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       busy: this.busy,
       syncBase: this.syncs.base,
       syncExclude: this.syncs.excludeList,
+      syncHosts: this.syncs.hosts.map((login) => ({ login, saved: this.syncs.hasPassword(login) })),
       repos: this.model.list().map((r) => ({
         root: r.root,
         label: r.label,
@@ -285,6 +286,9 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
           case "copyPull":
             await this.syncs.copyPull(m.root);
             break;
+          case "password":
+            await this.syncs.editPassword(m.root);
+            break;
         }
         break;
       }
@@ -296,6 +300,7 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
       case "syncSettings":
         if (m.action === "address") await this.syncs.editWorkspace((root) => this.label(root));
         else if (m.action === "clear") await this.syncs.clearWorkspace();
+        else if (m.action === "password") await this.syncs.editPassword();
         else await vscode.commands.executeCommand("workbench.action.openSettings", "gitLogView.sync.exclude");
         break;
       case "testReport":

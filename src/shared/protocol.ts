@@ -185,8 +185,8 @@ export type SyncCard =
   | { kind: "dirty"; files: string[] }
   /** 本机有远程没有的提交：不能同步 */
   | { kind: "blocked"; commits: { hash: string; subject: string }[]; total: number; pushed?: boolean; copied?: boolean }
-  /** missing：远程没有这个项目的目录 */
-  | { kind: "error"; message: string; hint?: string; cmd?: string; missing?: boolean };
+  /** missing：远程没有这个项目的目录；auth：登录被拒（key：没用密码，password：密码不对） */
+  | { kind: "error"; message: string; hint?: string; cmd?: string; missing?: boolean; auth?: "key" | "password" };
 
 export interface RepoSync {
   src: string;
@@ -203,8 +203,8 @@ export interface RepoSync {
   attn: string | null;
 }
 
-/** enable：这个项目重新同步（关掉过的）；path：这个项目自己的地址；workspace：改工作区地址 */
-export type SyncAction = "sync" | "overwrite" | "cancel" | "enable" | "path" | "remove" | "push" | "copyPull" | "workspace";
+/** enable：这个项目重新同步（关掉过的）；path：这个项目自己的地址；workspace：改工作区地址；password：这台机器的登录密码 */
+export type SyncAction = "sync" | "overwrite" | "cancel" | "enable" | "path" | "remove" | "push" | "copyPull" | "workspace" | "password";
 
 export interface RepoSnapshot {
   root: string;
@@ -238,6 +238,8 @@ export interface CommitSnapshot {
   syncBase: string;
   /** 不同步的目录 */
   syncExclude: string[];
+  /** 要同步的远程机器（user@host）和有没有存登录密码 */
+  syncHosts: { login: string; saved: boolean }[];
   /** 正在提交 / 推送 */
   busy: boolean;
 }
@@ -277,8 +279,8 @@ export type CommitToHost =
   /** 从远程机器同步：单个项目的操作 / 工具栏的全部同步 */
   | { type: "syncAction"; root: string; action: SyncAction }
   | { type: "syncAll" }
-  /** 工具栏 sync 旁边的 ▾：工作区地址 / 不同步的目录 / 去掉工作区地址 */
-  | { type: "syncSettings"; action: "address" | "exclude" | "clear" }
+  /** 工具栏 sync 旁边的 ▾：工作区地址 / 不同步的目录 / 登录密码 / 去掉工作区地址 */
+  | { type: "syncSettings"; action: "address" | "exclude" | "password" | "clear" }
   | { type: "testReport"; report: unknown };
 
 /** 扩展 -> 「提交」视图 webview */

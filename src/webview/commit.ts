@@ -52,7 +52,7 @@ const persist: Persist = {
 };
 const save = (): void => vsc.setState(persist);
 
-let snap: CommitSnapshot = { repos: [], busy: false, syncBase: "", syncExclude: [] };
+let snap: CommitSnapshot = { repos: [], busy: false, syncBase: "", syncExclude: [], syncHosts: [] };
 /** 选中的行（和勾选是两回事：选中用来右键 / 回滚 / 看差异，勾选决定提交什么） */
 const selected = new Set<string>();
 let anchorKey = "";
@@ -153,9 +153,21 @@ toolbar.append(updateAllBtn, fetchBtn, refreshBtn, rollbackBtn, el("span", "tool
 function syncSettingsItems(): MenuItem[] {
   const base = snap.syncBase;
   const ex = snap.syncExclude;
+  const hosts = snap.syncHosts ?? [];
+  const nSaved = hosts.filter((h) => h.saved).length;
   return [
     { value: "address", label: base ? "Workspace Remote Address…" : "Set Workspace Remote Address…", hint: base ? base.replace(/^[^@]*@/, "") : "not set", title: base || "The folder on the remote machine that holds these projects; each project syncs from <address>/<its folder name>" },
     { value: "exclude", label: "Folders Not Synced…", hint: ex.length ? (ex.length > 2 ? `${ex.slice(0, 2).join(", ")} +${ex.length - 2}` : ex.join(", ")) : "none", title: ex.join(", ") },
+    ...(hosts.length
+      ? [
+          {
+            value: "password",
+            label: "Login Password…",
+            hint: hosts.length === 1 ? (nSaved ? "saved" : "SSH key only") : `${nSaved}/${hosts.length} saved`,
+            title: `Log in to ${hosts.map((h) => h.login).join(", ")} with a password instead of an SSH key (kept in your system keychain)`,
+          },
+        ]
+      : []),
     ...(base ? [{ value: "clear", label: "Remove Workspace Address", separator: true, title: "Projects without their own address stop syncing; files here are untouched" }] : []),
   ];
 }
@@ -166,7 +178,7 @@ function openSyncMenu(): void {
     syncMenu.close();
     return;
   }
-  syncMenu = new PopupMenu({ anchor: syncMenuBtn, items: syncSettingsItems(), minWidth: 240, onPick: (v) => send({ type: "syncSettings", action: v as "address" | "exclude" | "clear" }) });
+  syncMenu = new PopupMenu({ anchor: syncMenuBtn, items: syncSettingsItems(), minWidth: 240, onPick: (v) => send({ type: "syncSettings", action: v as "address" | "exclude" | "password" | "clear" }) });
   syncMenu.open();
 }
 
@@ -560,6 +572,7 @@ function buildSyncCard(r: RepoSnapshot): HTMLElement | null {
     if (c.pushed) push.disabled = true;
     bb.append(push, btn(c.copied ? "Copied ✓" : "Copy git pull", "copyPull"), btn("Check Again", "sync", !!(c.pushed && c.copied)), btn("Cancel", "cancel"));
   } else if (c.missing) bb.append(btn("Set Address…", "path", true), btn("Don't Sync", "remove"), btn("Retry", "sync"), btn("Cancel", "cancel"));
+  else if (c.auth) bb.append(btn(c.auth === "password" ? "Change Password…" : "Use Password…", "password", true), btn("Retry", "sync"), btn("Edit Address…", r.sync!.own ? "path" : "workspace"), btn("Cancel", "cancel"));
   else bb.append(btn("Retry", "sync", true), btn("Edit Address…", r.sync!.own ? "path" : "workspace"), btn("Cancel", "cancel"));
   box.appendChild(bb);
   return box;

@@ -5,6 +5,7 @@
 //   - 上次同步之后你在本机改过、而且这次会被覆盖的文件：dirty，问一句再同步。
 // 「你在本机改过」靠上次同步时记下的每个文件的大小和修改时间来判断——同步过来的远程未提交改动不算。
 // 不依赖 vscode：远程地址也可以是本机路径（没有 host:），单元测试直接用两个本地目录。
+// 登录：默认只用 SSH 密钥（BatchMode，不弹密码）；配了密码时改用 SSH_ASKPASS 把密码交给 ssh（不需要终端，密码不进命令行）。
 
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -17,6 +18,8 @@ export interface SyncConfig {
   src: string;
   /** 不同步的目录 / 文件名（rsync --exclude，任何一层同名都算），本机原样保留 */
   exclude: string[];
+  /** 这台机器的登录密码（只在内存里，不存进配置）；没有就只用 SSH 密钥 */
+  password?: string;
 }
 
 export const DEFAULT_EXCLUDE = ["node_modules", "dist", "out", "target"];
@@ -56,6 +59,40 @@ const remoteCd = (p: string): string => (p === "~" ? "cd ~" : p.startsWith("~/")
 
 const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"];
 
+/** 一次连接用的 ssh 参数和环境变量 */
+export interface SshAuth {
+  opts: string[];
+  env: NodeJS.ProcessEnv;
+}
+
+let askpassFile: string | undefined;
+/**
+ * 给 SSH_ASKPASS 用的小脚本：ssh 问密码时调用它，它把环境变量里的密码打出来。脚本本身不含密码。
+ * 只回答问密码的提示（user@host's password: / Password:），别的（密钥口令、确认主机指纹）一律拒绝。
+ * 放在只有自己能访问的临时目录里，免得被别人换掉。
+ */
+export function askpassPath(): string {
+  if (askpassFile && fs.existsSync(askpassFile)) return askpassFile;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "glv-askpass-"));
+  if (process.platform === "win32") {
+    askpassFile = path.join(dir, "askpass.cmd");
+    fs.writeFileSync(askpassFile, '@echo off\r\necho %~1| findstr /i "assword" >nul || exit /b 1\r\nsetlocal EnableDelayedExpansion\r\necho(!GLV_SSH_PASSWORD!\r\n');
+  } else {
+    askpassFile = path.join(dir, "askpass.sh");
+    fs.writeFileSync(askpassFile, '#!/bin/sh\ncase "$1" in\n  *assword*) printf \'%s\\n\' "$GLV_SSH_PASSWORD" ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o700 });
+  }
+  return askpassFile;
+}
+
+/** 有密码：允许交互认证、密码经 SSH_ASKPASS 给 ssh，只试一次（输错不会连试把账号锁了）；没密码：只用密钥 */
+export function sshAuth(password?: string): SshAuth {
+  if (!password) return { opts: SSH_OPTS, env: {} };
+  return {
+    opts: ["-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=10"],
+    env: { SSH_ASKPASS: askpassPath(), SSH_ASKPASS_REQUIRE: "force", DISPLAY: process.env.DISPLAY || ":0", GLV_SSH_PASSWORD: password },
+  };
+}
+
 export class RunError extends Error {
   constructor(
     message: string,
@@ -66,9 +103,9 @@ export class RunError extends Error {
 }
 
 /** 跑一个命令；onLine：每读到一行 stdout 调一次 */
-function run(cmd: string, args: string[], opts: { input?: string; cwd?: string; timeoutMs?: number; onLine?: (l: string) => void } = {}): Promise<string> {
+function run(cmd: string, args: string[], opts: { input?: string; cwd?: string; timeoutMs?: number; onLine?: (l: string) => void; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: opts.cwd, env: { ...process.env, LC_ALL: "C" }, windowsHide: true });
+    const child = spawn(cmd, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env, LC_ALL: "C" }, windowsHide: true });
     let out = "";
     let err = "";
     let buf = "";
@@ -101,9 +138,9 @@ function run(cmd: string, args: string[], opts: { input?: string; cwd?: string; 
 }
 
 /** 在远程仓库里跑 git（本机路径时直接跑） */
-async function remoteGit(r: Remote, args: string[], input?: string): Promise<string> {
+async function remoteGit(r: Remote, auth: SshAuth, args: string[], input?: string): Promise<string> {
   if (!r.host) return git(expandHome(r.path), args, { input });
-  return run("ssh", [...SSH_OPTS, r.host, `${remoteCd(r.path)} && git -c core.quotepath=off ${args.map(shq).join(" ")}`], { input, timeoutMs: 60_000 });
+  return run("ssh", [...auth.opts, r.host, `${remoteCd(r.path)} && git -c core.quotepath=off ${args.map(shq).join(" ")}`], { input, timeoutMs: 60_000, env: auth.env });
 }
 
 // ---------------------------------------------------------------- 上次同步的记录
@@ -176,7 +213,7 @@ function rsyncArgs(cfg: SyncConfig, root: string, dryRun: boolean): string[] {
     "--itemize-changes",
     ...(dryRun ? ["--dry-run"] : []),
     ...cfg.exclude.map((e) => `--exclude=${e}`),
-    ...(r.host ? ["-e", `ssh ${SSH_OPTS.join(" ")}`] : []),
+    ...(r.host ? ["-e", `ssh ${sshAuth(cfg.password).opts.join(" ")}`] : []),
     src,
     `${root.replace(/\/+$/, "")}/`,
   ];
@@ -196,7 +233,7 @@ export function parseItem(line: string): ["A" | "M" | "D", string] | null {
 
 export async function dryRun(root: string, cfg: SyncConfig): Promise<Plan> {
   const plan: Plan = { updated: [], added: [], deleted: [], gitData: 0, total: 0 };
-  const out = await run("rsync", rsyncArgs(cfg, root, true), { timeoutMs: 180_000 });
+  const out = await run("rsync", rsyncArgs(cfg, root, true), { timeoutMs: 180_000, env: sshAuth(cfg.password).env });
   for (const line of out.split("\n")) {
     const it = parseItem(line);
     if (!it) continue;
@@ -214,7 +251,7 @@ export type Check =
   | { kind: "ok"; plan: Plan }
   | { kind: "dirty"; plan: Plan; files: string[] }
   | { kind: "blocked"; commits: { hash: string; subject: string }[]; total: number }
-  | { kind: "error"; message: string; hint?: string; cmd?: string; missing?: boolean };
+  | { kind: "error"; message: string; hint?: string; cmd?: string; missing?: boolean; auth?: "key" | "password" };
 
 /** 把连不上 / 找不到目录这类报错翻成一句好懂的话，附上怎么解决 */
 export function explainError(e: unknown, cfg: SyncConfig): Check {
@@ -223,7 +260,12 @@ export function explainError(e: unknown, cfg: SyncConfig): Check {
   const r = parseSrc(cfg.src);
   const host = r?.host ?? "";
   if (/command not found/.test(raw) && /rsync/.test(raw)) return { kind: "error", message: "rsync is not installed on this machine", hint: process.platform === "win32" ? "Install it (for example through WSL or MSYS2) and make sure rsync is on PATH." : "Install rsync and try again." };
-  if (/Permission denied \(publickey/.test(raw)) return { kind: "error", message: line, hint: "Set up an SSH key once:", cmd: `ssh-copy-id ${host}` };
+  // 登录被拒（只认 ssh 认证失败的说法，不把远程文件的「Permission denied (13)」当成登录问题）：
+  // 用密码登的就是密码不对；没用密码的给两条路（配密钥 / 用密码）
+  if (/Permission denied \((?:publickey|password|keyboard-interactive|gssapi|hostbased)|Permission denied, please try again/.test(raw)) {
+    if (cfg.password) return { kind: "error", message: `The password for ${host} was rejected.`, hint: "Check it and enter it again.", auth: "password" };
+    return { kind: "error", message: line, hint: "Use this machine's login password, or set up an SSH key once:", cmd: `ssh-copy-id ${host}`, auth: "key" };
+  }
   if (/Host key verification failed/.test(raw)) return { kind: "error", message: line, hint: `Connect once in a terminal to trust ${hostName(cfg.src)}:`, cmd: `ssh ${host}` };
   if (/Could not resolve hostname|Name or service not known|nodename nor servname/.test(raw)) return { kind: "error", message: line, hint: "Check the remote address." };
   if (/Connection refused|timed out|No route to host|Network is unreachable/.test(raw)) return { kind: "error", message: line, hint: `Check that ${hostName(cfg.src)} is on and Remote Login (SSH) is enabled.` };
@@ -236,9 +278,10 @@ export async function checkSync(root: string, cfg: SyncConfig, rec: SyncRecord |
   const remote = parseSrc(cfg.src);
   if (!remote) return { kind: "error", message: `Not a valid remote: ${cfg.src}`, hint: "Use user@host:path, e.g. luowj@luowj-mac:~/work/project" };
   if (!remote.host && !fs.existsSync(expandHome(remote.path))) return explainError(new RunError("No such file or directory", "No such file or directory"), cfg);
+  const auth = sshAuth(cfg.password);
   // 1. 连得上、远程是个仓库：拿远程各分支指向的提交
   try {
-    await remoteGit(remote, ["for-each-ref", "--format=%(objectname)", "refs/heads"]);
+    await remoteGit(remote, auth, ["for-each-ref", "--format=%(objectname)", "refs/heads"]);
   } catch (e) {
     return explainError(e, cfg);
   }
@@ -249,7 +292,7 @@ export async function checkSync(root: string, cfg: SyncConfig, rec: SyncRecord |
   if (cand.length) {
     let missing: string[];
     try {
-      const out = await remoteGit(remote, ["cat-file", "--batch-check"], `${cand.join("\n")}\n`);
+      const out = await remoteGit(remote, auth, ["cat-file", "--batch-check"], `${cand.join("\n")}\n`);
       missing = out.split("\n").filter((l) => / missing$/.test(l)).map((l) => l.split(" ")[0]);
     } catch (e) {
       return explainError(e, cfg);
@@ -286,18 +329,18 @@ export async function checkSync(root: string, cfg: SyncConfig, rec: SyncRecord |
   }
   let files = edited.filter((p) => touched.has(p)).sort();
   // 内容其实一样、只是修改时间不同的不算（比如本机提交推上去、远程 pull 下来的文件）：两边各算一次内容哈希比一下
-  const same = await sameContent(root, remote, files.filter((p) => plan.updated.includes(p)).slice(0, 500));
+  const same = await sameContent(root, remote, auth, files.filter((p) => plan.updated.includes(p)).slice(0, 500));
   files = files.filter((p) => !same.has(p));
   return files.length ? { kind: "dirty", plan, files } : { kind: "ok", plan };
 }
 
 /** 两边内容完全相同的文件（git hash-object 比较）；算不出来就当都不同 */
-async function sameContent(root: string, remote: Remote, files: string[]): Promise<Set<string>> {
+async function sameContent(root: string, remote: Remote, auth: SshAuth, files: string[]): Promise<Set<string>> {
   const same = new Set<string>();
   if (!files.length || files.some((f) => f.includes("\n"))) return same;
   const input = files.join("\n") + "\n";
   try {
-    const [here, there] = await Promise.all([git(root, ["hash-object", "--stdin-paths"], { input }), remoteGit(remote, ["hash-object", "--stdin-paths"], input)]);
+    const [here, there] = await Promise.all([git(root, ["hash-object", "--stdin-paths"], { input }), remoteGit(remote, auth, ["hash-object", "--stdin-paths"], input)]);
     const a = here.trim().split("\n");
     const b = there.trim().split("\n");
     if (a.length === files.length && b.length === files.length) files.forEach((f, i) => a[i] === b[i] && same.add(f));
@@ -322,6 +365,7 @@ export async function runSync(root: string, cfg: SyncConfig, total: number, onPr
   const n = { updated: 0, added: 0, deleted: 0 };
   await run("rsync", rsyncArgs(cfg, root, false), {
     timeoutMs: 30 * 60_000,
+    env: sshAuth(cfg.password).env,
     onLine: (line) => {
       const it = parseItem(line);
       if (!it) return;

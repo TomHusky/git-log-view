@@ -38,7 +38,8 @@ import {
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import * as http from "node:http";
 import { maybeWelcome } from "../src/welcome";
-import { checkSync, hostName, parseItem, parseSrc, projectSrc, runSync } from "../src/sync";
+import { checkSync, explainError, hostName, parseItem, parseSrc, projectSrc, RunError, runSync, sshAuth } from "../src/sync";
+import { execFileSync } from "node:child_process";
 import { diffLines, merge3, splitLines, type Hunk } from "../src/shared/merge3";
 import { abortOperation, acceptSide, continueRebase, getOperation, inCommitOperation, listConflicts, readMergeInput, reopenConflict, saveResolved } from "../src/conflicts";
 import { downloadVsix, fetchRemoteVersion, githubRepo, gitUrls, isNewer, parseVersion, readRemoteFile } from "../src/update";
@@ -1003,6 +1004,43 @@ test("同步：解析远程地址、rsync 逐项输出", () => {
   assert.equal(parseItem("*deleting old/"), null);
   assert.equal(parseItem("cd+++++++++ sub/"), null);
   assert.equal(parseItem(".d..t...... src/"), null);
+});
+
+test("同步：登录被拒时分清没配密码 / 密码不对；远程文件的 Permission denied 不算登录问题；有密码时经 askpass 交给 ssh", () => {
+  const cfg = { src: "luowenjie@192.168.2.188:~/work/game-server", exclude: [] };
+  const denied = new RunError("x", "luowenjie@192.168.2.188: Permission denied (publickey,password,keyboard-interactive).");
+  const noPw = explainError(denied, cfg);
+  assert.equal(noPw.kind, "error");
+  assert.equal(noPw.kind === "error" && noPw.auth, "key");
+  assert.equal(noPw.kind === "error" && noPw.cmd, "ssh-copy-id luowenjie@192.168.2.188");
+  const withPw = explainError(denied, { ...cfg, password: "pw" });
+  assert.equal(withPw.kind === "error" && withPw.auth, "password");
+  assert.match(withPw.kind === "error" ? withPw.message : "", /password for luowenjie@192\.168\.2\.188 was rejected/);
+  assert.equal(withPw.kind === "error" && withPw.cmd, undefined, "密码不对时不再提示 ssh-copy-id");
+  const again = explainError(new RunError("x", "Permission denied, please try again."), { ...cfg, password: "pw" });
+  assert.equal(again.kind === "error" && again.auth, "password");
+  const file = explainError(new RunError("x", 'rsync: opendir "/data/x" failed: Permission denied (13)'), cfg);
+  assert.equal(file.kind === "error" && file.auth, undefined, "远程文件没权限不是登录问题");
+
+  // 没密码：只用密钥，不弹任何输入
+  const key = sshAuth();
+  assert.ok(key.opts.includes("BatchMode=yes"));
+  assert.deepEqual(key.env, {});
+  // 有密码：允许交互认证但只试一次，密码只在环境变量里、不进命令行
+  const pw = "p@ss w'rd\"$HOME`x`\\!%";
+  const a = sshAuth(pw);
+  assert.ok(a.opts.includes("BatchMode=no") && a.opts.includes("NumberOfPasswordPrompts=1"));
+  assert.ok(!a.opts.join(" ").includes(pw));
+  assert.equal(a.env.SSH_ASKPASS_REQUIRE, "force");
+  assert.equal(a.env.GLV_SSH_PASSWORD, pw);
+  if (process.platform !== "win32") {
+    const ask = (prompt: string): string => execFileSync(a.env.SSH_ASKPASS!, [prompt], { env: { ...process.env, ...a.env } }).toString();
+    assert.equal(ask("luowenjie@192.168.2.188's password: "), `${pw}\n`, "密码原样给出，特殊字符不被 shell 展开");
+    assert.equal(ask("(luowenjie@192.168.2.188) Password:"), `${pw}\n`, "keyboard-interactive 的提示也认");
+    assert.throws(() => ask("Enter passphrase for key '/Users/x/.ssh/id_ed25519': "), "密钥口令不回答");
+    assert.throws(() => ask("Are you sure you want to continue connecting (yes/no/[fingerprint])? "), "确认主机指纹不回答");
+    assert.equal(fs.statSync(path.dirname(a.env.SSH_ASKPASS!)).mode & 0o077, 0, "脚本目录只有自己能访问");
+  }
 });
 
 test("同步：没风险直接同步；本机改过会被覆盖的文件要问；本机有远程没有的提交不让同步；排除的目录原样保留", async () => {
