@@ -1,9 +1,10 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { AutoFetcher } from "./autoFetch";
 import { ChangesModel } from "./changes";
 import { CommitViewProvider } from "./commitView";
 import { ConflictsController } from "./conflictsPanel";
-import { SyncController } from "./syncController";
 import { LogViewProvider } from "./logView";
 import { RepoManager } from "./repos";
 import { Updater } from "./updater";
@@ -18,7 +19,6 @@ export interface GitLogViewApi {
   commitView: CommitViewProvider;
   conflicts: ConflictsController;
   autoFetch: AutoFetcher;
-  syncs: SyncController;
   updater: Updater;
   /** 第一次启动自动打开视图（测试里直接调） */
   welcome: () => Promise<boolean>;
@@ -27,6 +27,7 @@ export interface GitLogViewApi {
 export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   const repos = new RepoManager();
   const log = vscode.window.createOutputChannel("Git Log");
+  void forgetSync(context, log);
   const provider = new LogViewProvider(context.extensionUri, repos, log);
 
   context.subscriptions.push(
@@ -61,16 +62,13 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
     await vscode.commands.executeCommand(`${CommitViewProvider.viewId}.focus`);
     commitViewRef?.focusRepo(root);
   });
-  const syncs = new SyncController(context, log, () => changes.refresh(), () => repos.list().map((r) => r.root));
-  const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, (root) => provider.showRepo(root), updater, conflicts, syncs);
+  const commitView = new CommitViewProvider(context.extensionUri, changes, repos, log, (root) => provider.showRepo(root), updater, conflicts);
   commitViewRef = commitView;
-  syncs.push = (root) => commitView.push(root, false);
   context.subscriptions.push(
     log,
     changes,
     commitView,
     conflicts,
-    syncs,
     updater,
     vscode.window.registerWebviewViewProvider(CommitViewProvider.viewId, commitView, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -85,7 +83,7 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   );
 
   // 后台自动 fetch：别人推了代码，↓N 和远程分支自己更新
-  const autoFetch = new AutoFetcher(repos, log, () => changes.schedule(0), (root) => syncs.isSyncing(root));
+  const autoFetch = new AutoFetcher(repos, log, () => changes.schedule(0));
   context.subscriptions.push(autoFetch);
   autoFetch.start();
 
@@ -105,7 +103,7 @@ export function activate(context: vscode.ExtensionContext): GitLogViewApi {
   // 等 VS Code 把界面布局好再开，免得被还原窗口时的布局盖掉
   const t = setTimeout(() => void welcome(), 2000);
   context.subscriptions.push({ dispose: () => clearTimeout(t) });
-  return { provider, repos, changes, commitView, conflicts, autoFetch, syncs, updater, welcome };
+  return { provider, repos, changes, commitView, conflicts, autoFetch, updater, welcome };
 }
 
 /** 菜单传进来的参数：资源管理器 / 编辑器是 Uri，源代码管理视图是带 resourceUri 的对象。 */
@@ -113,4 +111,21 @@ function resolveUri(arg: unknown): vscode.Uri | undefined {
   if (arg instanceof vscode.Uri) return arg;
   const maybe = (arg as { resourceUri?: unknown } | undefined)?.resourceUri;
   return maybe instanceof vscode.Uri ? maybe : undefined;
+}
+
+/**
+ * 「从远程机器同步」已经去掉（0.10.4）：清掉以前版本留下的东西——存在钥匙串里的远程登录密码、
+ * 远程地址配置、每个项目上次同步的记录。没用过同步时什么都不做。
+ */
+async function forgetSync(context: vscode.ExtensionContext, log: vscode.OutputChannel): Promise<void> {
+  try {
+    const hosts = context.globalState.get<string[]>("sync.passwordHosts") ?? [];
+    for (const h of hosts) await context.secrets.delete(`sync.password:${h}`);
+    for (const k of ["sync.passwordHosts", "sync.configs"]) if (context.globalState.get(k) !== undefined) await context.globalState.update(k, undefined);
+    if (context.workspaceState.get("sync.workspaceRemote") !== undefined) await context.workspaceState.update("sync.workspaceRemote", undefined);
+    fs.rmSync(path.join(context.globalStorageUri.fsPath, "sync"), { recursive: true, force: true });
+    if (hosts.length) log.appendLine(`[cleanup] removed saved sync passwords for ${hosts.join(", ")}`);
+  } catch (e) {
+    log.appendLine(`[cleanup] removing old sync settings failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }

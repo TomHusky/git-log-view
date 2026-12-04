@@ -51,8 +51,7 @@ export type IconName =
   | "merge"
   | "yours"
   | "theirs"
-  | "check"
-  | "sync";
+  | "check";
 
 /** 一个圆（用 path 画，这样图标就只有 path 一种元素） */
 const circle = (cx: number, cy: number, r: number): string => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0 ${r} ${r} 0 1 0-${2 * r} 0`;
@@ -90,8 +89,6 @@ const ICONS: Record<IconName, string[]> = {
   yours: ["M2.5 3v10", "M13.5 8h-9", "M8 4.5L4.5 8 8 11.5"],
   theirs: ["M13.5 3v10", "M2.5 8h9", "M8 4.5l3.5 3.5L8 11.5"],
   check: ["M3 8.5l3.2 3.2L13 4.8"],
-  // 从远程机器同步：一台显示器，箭头往下进到这台电脑（不用像「刷新」的弧形箭头）
-  sync: ["M2 3h12v8H2z", "M6 14h4", "M8 11v3", "M8 4.6v4.2", "M6.2 7.2L8 9l1.8-1.8"],
   log: [circle(5.1, 3, 1.3), circle(5.1, 13, 1.3), circle(11.1, 6, 1.3), "M5.1 4.3v7.4", "M11.1 7.3c0 2.6-6 1.8-6 4.4"],
 };
 

@@ -2,7 +2,7 @@
   "name": "git-log-view",
   "displayName": "Git Log View",
   "description": "IntelliJ IDEA-style Git for VS Code: a Git Log panel (branch tree, commit graph, filters, changed files, native diff, file history) and a Commit view (commit selected files, amend, push, rollback)",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -152,12 +152,6 @@
           "default": 10,
           "minimum": 1,
           "description": "Minutes between background fetches. A fetch also runs when you switch back to VS Code (at most once a minute)."
-        },
-        "gitLogView.sync.exclude": {
-          "type": "array",
-          "items": { "type": "string" },
-          "default": ["node_modules", "dist", "out", "target"],
-          "description": "Folders / files not synced from the remote machine (at any depth, * and ? allowed). They stay as they are here."
         },
         "gitLogView.update.enabled": {
           "type": "boolean",

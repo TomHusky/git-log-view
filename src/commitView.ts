@@ -24,7 +24,6 @@ import {
   type PullResult,
 } from "./git";
 import type { ConflictsController } from "./conflictsPanel";
-import type { SyncController } from "./syncController";
 import { confirmPush, explainPush, explainUpdate, reportGitError, runGitTask } from "./gitTask";
 import type { RepoManager } from "./repos";
 import type { Updater } from "./updater";
@@ -51,13 +50,10 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     private readonly showInLog: (root: string) => Promise<void>,
     private readonly updater: Updater,
     private readonly conflicts: ConflictsController,
-    private readonly syncs: SyncController,
   ) {
     this.disposables.push(
       model.onDidChange(() => this.pushSnapshot()),
       updater.onDidChange((info) => this.post({ type: "update", info })),
-      syncs.onDidChange(() => this.pushSnapshot()),
-      syncs.onProgress((p) => this.post({ type: "syncProgress", root: p.root, pct: p.pct })),
       // 差异标签开了 / 关了：告诉界面，开着时单击别的文件就直接切换差异
       vscode.window.tabGroups.onDidChangeTabs(() => this.updateDiffOpen()),
     );
@@ -116,9 +112,6 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
   private snapshot(): CommitSnapshot {
     return {
       busy: this.busy,
-      syncBase: this.syncs.base,
-      syncExclude: this.syncs.excludeList,
-      syncHosts: this.syncs.hosts.map((login) => ({ login, saved: this.syncs.hasPassword(login) })),
       repos: this.model.list().map((r) => ({
         root: r.root,
         label: r.label,
@@ -132,7 +125,6 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         changes: r.changes.map((c) => ({ ...c, checked: this.model.isChecked(r.root, c), locked: this.model.isLocked(r.root, c) || undefined })),
         op: r.op,
         conflicts: r.conflicts,
-        sync: this.syncs.view(r.root),
       })),
     };
   }
@@ -255,53 +247,6 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
         else if (m.action === "merge" || m.action === "open") {
           if (m.paths[0]) await this.conflicts.openMerge(m.root, m.paths[0], m.action === "open");
         } else await this.conflicts.reopen(m.root, m.paths);
-        break;
-      case "syncAction": {
-        const label = this.label(m.root);
-        switch (m.action) {
-          case "sync":
-            await this.syncs.sync(m.root);
-            break;
-          case "overwrite":
-            await this.syncs.sync(m.root, { overwrite: true });
-            break;
-          case "cancel":
-            this.syncs.cancel(m.root);
-            break;
-          case "enable":
-            await this.syncs.enable(m.root, label);
-            break;
-          case "path":
-            await this.syncs.editPath(m.root, label);
-            break;
-          case "workspace":
-            await this.syncs.editWorkspace((root) => this.label(root), m.root);
-            break;
-          case "remove":
-            await this.syncs.remove(m.root);
-            break;
-          case "push":
-            await this.syncs.pushCommits(m.root);
-            break;
-          case "copyPull":
-            await this.syncs.copyPull(m.root);
-            break;
-          case "password":
-            await this.syncs.editPassword(m.root);
-            break;
-        }
-        break;
-      }
-      case "syncAll":
-        // 还没配工作区地址、也没有项目配过：sync 按钮就是配置入口
-        if (!this.syncs.configuredRoots.length) await this.syncs.editWorkspace((root) => this.label(root));
-        else await this.syncs.syncAll((root) => this.label(root));
-        break;
-      case "syncSettings":
-        if (m.action === "address") await this.syncs.editWorkspace((root) => this.label(root));
-        else if (m.action === "clear") await this.syncs.clearWorkspace();
-        else if (m.action === "password") await this.syncs.editPassword();
-        else await vscode.commands.executeCommand("workbench.action.openSettings", "gitLogView.sync.exclude");
         break;
       case "testReport":
         this.testWaiter?.(m.report);
@@ -573,12 +518,11 @@ export class CommitViewProvider implements vscode.WebviewViewProvider, vscode.Di
     return true;
   }
 
-  /** 推送；返回是否推上去了 */
-  async push(root: string, amended: boolean): Promise<boolean> {
+  private async push(root: string, amended: boolean): Promise<void> {
     const label = this.label(root);
     const target = await confirmPush(root, undefined, label);
-    if (!target) return false;
-    return this.withBusy(root, () =>
+    if (!target) return;
+    await this.withBusy(root, () =>
       runGitTask(this.log, {
         title: `Push ${label}`,
         root,
