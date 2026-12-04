@@ -133,7 +133,7 @@ updateBtn.type = "button";
 updateBtn.hidden = true;
 updateBtn.addEventListener("click", () => send({ type: "installUpdate" }));
 // 工具栏最右边：从远程机器同步（带文字，不会被当成刷新）。左边 sync 同步全部；右边 ▾ 是全局配置（工作区地址、不同步的目录）。
-// 还没配：只有一个淡的 sync，点了就是填工作区地址
+// 还没配：sync 淡一点，点了就是填工作区地址；▾ 一直在
 const syncGroup = el("span", "tsplit");
 const syncAllBtn = el("button", "tbtn sync-all");
 syncAllBtn.type = "button";
@@ -154,7 +154,7 @@ function syncSettingsItems(): MenuItem[] {
   const base = snap.syncBase;
   const ex = snap.syncExclude;
   return [
-    { value: "address", label: base ? "Workspace Remote Address…" : "Set Workspace Remote Address…", hint: base ? base.replace(/^[^@]*@/, "") : undefined, title: base || "Where this workspace is on the remote machine; projects use it by default" },
+    { value: "address", label: base ? "Workspace Remote Address…" : "Set Workspace Remote Address…", hint: base ? base.replace(/^[^@]*@/, "") : "not set", title: base || "The folder on the remote machine that holds these projects; each project syncs from <address>/<its folder name>" },
     { value: "exclude", label: "Folders Not Synced…", hint: ex.length ? (ex.length > 2 ? `${ex.slice(0, 2).join(", ")} +${ex.length - 2}` : ex.join(", ")) : "none", title: ex.join(", ") },
     ...(base ? [{ value: "clear", label: "Remove Workspace Address", separator: true, title: "Projects without their own address stop syncing; files here are untouched" }] : []),
   ];
@@ -730,8 +730,7 @@ function render(): void {
   updateAllBtn.disabled = fetchBtn.disabled = !snap.repos.length;
   const nSync = snap.repos.filter((r) => r.sync).length;
   syncGroup.classList.toggle("setup", !nSync);
-  syncMenuBtn.hidden = !nSync && !snap.syncBase;
-  syncGroup.classList.toggle("solo", syncMenuBtn.hidden);
+  // ▾ 一直在：全局设置的入口（还没配时里面是 Set Workspace Remote Address…）
   syncAllBtn.replaceChildren(icon("sync"), el("span", "", "sync"), ...(nSync > 1 ? [el("span", "cnt2", String(nSync))] : []));
   syncAllBtn.title = nSync
     ? `Sync ${plural(nSync, "project")} from ${snap.syncBase ? snap.syncBase : nSync === 1 ? "its remote machine" : "their remote machines"}`

@@ -36,7 +36,7 @@ export function parseSrc(src: string): Remote | null {
   return null;
 }
 
-/** 工作区地址（工作区目录在远程的位置）+ 项目相对工作区的路径 = 这个项目在远程的位置；rel 为空 = 工作区就是这个项目 */
+/** 工作区地址（远程放项目的目录）+ 项目文件夹名 = 这个项目在远程的位置；rel 为空时就是地址本身 */
 export function projectSrc(base: string, rel: string): string {
   const b = base.trim().replace(/\/+$/, "");
   const r = rel.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");

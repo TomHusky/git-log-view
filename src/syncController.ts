@@ -1,7 +1,7 @@
 // 「从远程机器同步」的宿主端：远程地址、上次同步的记录、同步时的状态（检查中 / 同步中 / 进度 / 需要你处理的卡片），
 // 以及配置的输入框。
-// 地址按工作区配一次（工作区地址 = 工作区目录在远程机器上的位置，存在本机的 workspaceState，不进代码仓库），
-// 工作区里的项目默认用它：<工作区地址>/<项目相对工作区的路径>（工作区就是这个项目时就是工作区地址本身）；
+// 地址按工作区配一次（工作区地址 = 远程机器上放这些项目的目录，存在本机的 workspaceState，不进代码仓库），
+// 工作区里的项目默认用它：<工作区地址>/<项目文件夹名>；
 // 项目自己设了地址就用项目自己的（存在本机 globalState），不想同步的项目可以单独关掉。
 // 原则：没风险就直接同步，有风险才停下来——会覆盖你在本机改过的文件时问一句，本机有远程没有的提交时不让同步。
 
@@ -74,24 +74,12 @@ export class SyncController implements vscode.Disposable {
     this._onDidChange.fire();
   }
 
-  /** 工作区目录：单个文件夹就是它；多个文件夹是 .code-workspace 所在目录，没保存过就取它们的共同上级 */
-  workspaceRoot(): string | undefined {
-    const wf = vscode.workspace.workspaceFile;
-    if (wf?.scheme === "file") return path.dirname(wf.fsPath);
-    const dirs = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath);
-    if (!dirs.length) return undefined;
-    let common = dirs[0];
-    for (const d of dirs.slice(1)) while (common !== path.dirname(common) && path.relative(common, d).startsWith("..")) common = path.dirname(common);
-    return common;
-  }
-
-  /** 按工作区地址，这个项目在远程的位置；项目不在工作区目录下时用 <工作区地址>/<文件夹名> */
+  /** 按工作区地址，这个项目在远程的位置：<工作区地址>/<项目文件夹名> */
   private defaultSrc(root: string): string | undefined {
     if (!this.base || !parseSrc(this.base)) return undefined;
-    const ws = this.workspaceRoot();
-    const rel = ws ? path.relative(ws, root) : "";
-    return projectSrc(this.base, ws && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : path.basename(root));
+    return projectSrc(this.base, path.basename(root));
   }
+
 
   get excludeList(): string[] {
     return this.exclude;
@@ -178,30 +166,36 @@ export class SyncController implements vscode.Disposable {
   // ------------------------------------------------------------ 配置
 
   /** 工作区地址的输入框（这个工作区里的项目共用）；返回填好的地址，取消返回 undefined */
-  private async askBase(root: string, label: string): Promise<string | undefined> {
-    const ws = this.workspaceRoot();
-    const rel = ws ? path.relative(ws, root).replace(/\\/g, "/") : "";
-    const inside = ws && !rel.startsWith("..");
+  private async askBase(root: string | undefined, label: string): Promise<string | undefined> {
+    // 举例用的项目：从卡片点进来的那个，或者列表里的前几个；输入时实时显示它们会对应到哪里
+    const examples = [...new Set([...(root ? [root] : []), ...this.roots()])].slice(0, 3);
+    const parent = examples.length ? path.basename(path.dirname(examples[0])) : "work";
+    const preview = (v: string): string =>
+      examples.length ? examples.map((r) => `${path.basename(r)} → ${projectSrc(v, path.basename(r))}`).join("   ") + (this.roots().length > examples.length ? "   …" : "") : "";
     const v = await vscode.window.showInputBox({
       title: "Remote address for this workspace",
-      prompt: inside
-        ? `Where this workspace (${ws}) is on the remote machine, over SSH (key or ssh-agent). Projects use it by default${rel ? `, e.g. ${label} syncs from <address>/${rel}` : ""}; a project can still have its own address.`
-        : `The remote folder over SSH (key or ssh-agent). ${label} syncs from <address>/${path.basename(root)}.`,
-      placeHolder: `user@host:~/path/to/${ws ? path.basename(ws) : label}`,
+      prompt: `The folder on the remote machine that holds these projects (over SSH, key or ssh-agent). Each project syncs from <address>/<its folder name>${examples[0] ? `, e.g. ${label} from <address>/${path.basename(root ?? examples[0])}` : ""}. A project can still have its own address (its ⋯ menu).`,
+      placeHolder: `user@host:~/${parent}`,
       value: this.base,
       ignoreFocusOut: true,
-      validateInput: (x) => (!x.trim() || parseSrc(x) ? null : "Use user@host:path, e.g. luowj@luowj-mac:~/work"),
+      validateInput: (x) => {
+        if (!x.trim()) return null;
+        if (!parseSrc(x)) return "Use user@host:folder, e.g. luowj@luowj-mac:~/work";
+        const p = preview(x.trim().replace(/\/+$/, ""));
+        return p ? { message: p, severity: vscode.InputBoxValidationSeverity.Info } : null;
+      },
     });
     if (!v?.trim() || !parseSrc(v)) return undefined;
     await this.setBase(v);
     return this.base;
   }
 
+
   /** 工具栏 sync 旁边的 ▾ → Workspace Remote Address…（还没配时直接点 sync 也是这里）。root：从哪个项目的卡片点进来的，改完同步它 */
   async editWorkspace(label: (root: string) => string, root?: string): Promise<void> {
     const before = this.base;
     const example = root ?? this.roots()[0];
-    const base = await this.askBase(example, example ? label(example) : "project");
+    const base = await this.askBase(root, example ? label(example) : "project");
     if (!base || base === before) return;
     for (const r of this.configuredRoots) if (!this.own(r)) this.state(r).card = null;
     this._onDidChange.fire();

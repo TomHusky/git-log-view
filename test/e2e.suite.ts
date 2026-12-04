@@ -1098,8 +1098,8 @@ export async function run(): Promise<void> {
       assert.ok(!r.acts.bulk.includes("push"), `bulk 没有要推的：${r.acts.bulk}`);
       assert.ok(!r.acts[label].includes("sync:sync"));
       assert.equal(r.syncAllVisible, false);
-      // 还没配：工具栏只有一个淡的 sync（点了填工作区地址），没有 ▾；项目菜单里只有这个项目自己的「Sync from Remote…」
-      assert.equal(r.syncMenu, null);
+      // 还没配：工具栏 sync 淡一点（点了填工作区地址），▾ 一直在；项目菜单里只有这个项目自己的「Sync from Remote…」
+      assert.deepEqual(r.syncMenu, ["Set Workspace Remote Address…", "Folders Not Synced…"]);
       assert.deepEqual(r.repoMenus[label], ["Sync from Remote…"]);
 
       await api.syncs.useConfig(game, { src: remote, exclude: ["node_modules", "dist", "out", "target"] });
@@ -1176,11 +1176,9 @@ export async function run(): Promise<void> {
         await screenshot("sync-overview-dark");
       }
 
-      // 工作区地址：配一次，工作区里的项目默认都用它（<地址>/<项目相对工作区的路径>）；远程没有的项目单独列出来，可以不同步它
-      const wsRoot = api.syncs.workspaceRoot()!;
-      const rel = path.relative(wsRoot, game);
-      assert.ok(rel && !rel.startsWith(".."), `测试项目在工作区目录下：${wsRoot} / ${game}`);
-      fs.mkdirSync(path.dirname(path.join(shared, rel)), { recursive: true });
+      // 工作区地址：配一次，工作区里的项目默认都用它（<地址>/<项目文件夹名>）；远程没有的项目单独列出来，可以不同步它
+      const rel = path.basename(game);
+      fs.mkdirSync(shared, { recursive: true });
       execFileSync("git", ["clone", "-q", game, path.join(shared, rel)]);
       await api.syncs.useConfig(game, undefined);
       await api.syncs.setBase(shared);
@@ -1198,7 +1196,7 @@ export async function run(): Promise<void> {
       await cv("syncAct", { root: "", action: "menu" });
       assert.equal((await cv("report")).syncMenuOpen, false, "再点 ▾ 收起");
       assert.deepEqual(r.repoMenus[label], ["Sync from this machine", "This Project's Address…", "Don't Sync This Project"]);
-      assert.equal(api.syncs.config(game)?.src, `${shared}/${rel.split(path.sep).join("/")}`);
+      assert.equal(api.syncs.config(game)?.src, `${shared}/${rel}`);
       await cv("syncAct", { root: game, action: "sync" });
       r = await cvUntil((x) => idle(x) && (x.sync[label].card !== null || (x.sync[label].last ?? 0) > 0), "统一地址：第一次同步");
       if (r.sync[label].card === "dirty") {
@@ -1240,7 +1238,7 @@ export async function run(): Promise<void> {
       assert.deepEqual(r.syncMenu, ["Set Workspace Remote Address…", "Folders Not Synced…"]);
       await api.syncs.setBase(shared);
       await api.syncs.useConfig(game, undefined);
-      assert.equal(api.syncs.config(game)?.src, `${shared}/${rel.split(path.sep).join("/")}`, "清掉后回到工作区地址");
+      assert.equal(api.syncs.config(game)?.src, `${shared}/${rel}`, "清掉后回到工作区地址");
     } finally {
       await api.syncs.setBase(undefined);
       for (const x of api.repos.list()) await api.syncs.useConfig(x.root, undefined);
