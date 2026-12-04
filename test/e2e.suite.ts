@@ -1068,6 +1068,116 @@ export async function run(): Promise<void> {
     }
   });
 
+  await step("从远程机器同步：没风险直接同步；本机改过会被覆盖要问；本机有远程没有的提交不让同步；连不上给原因；工具栏 sync；推送按钮只在有要推的提交时出现", async () => {
+    interface SR { busy: string | null; card: string | null; cardText: string; attn: string | null; last: number | null }
+    type CR2 = CommitReport & { sync: Record<string, SR>; syncAllVisible: boolean; acts: Record<string, string[]>; chips: string[] };
+    const cv = (action: string, arg?: unknown): Promise<CR2> => api.commitView.testCommand(action, arg, 30000) as Promise<CR2>;
+    const cvUntil = async (pred: (r: CR2) => boolean, what: string, timeout = 30000): Promise<CR2> => {
+      const t0 = Date.now();
+      let r = await cv("report");
+      while (!pred(r)) {
+        if (Date.now() - t0 > timeout) throw new Error(`等待超时：${what}\n最后状态：${JSON.stringify({ sync: r.sync, acts: r.acts }).slice(0, 1500)}`);
+        await sleep(200);
+        r = await cv("report");
+      }
+      return r;
+    };
+    const game = fx.game;
+    const label = "game-server";
+    const remote = path.join(path.dirname(game), "game-server-remote");
+    const sh = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd }).toString().trim();
+    // 「远程机器上的项目」：从本机克隆一份（测试里用本机目录代替 user@host:path）
+    execFileSync("git", ["clone", "-q", game, remote]);
+    sh(remote, "config", "user.name", "Remote");
+    sh(remote, "config", "user.email", "remote@example.com");
+    const idle = (x: CR2): boolean => !!x.sync[label] && !x.sync[label].busy;
+    try {
+      // 推送按钮只在有要推的提交时出现；同步按钮只在配过的项目上
+      let r = await cv("focus", []);
+      assert.ok(!r.acts.bulk.includes("push"), `bulk 没有要推的：${r.acts.bulk}`);
+      assert.ok(!r.acts[label].includes("sync:sync"));
+      assert.equal(r.syncAllVisible, false);
+
+      await api.syncs.useConfig(game, { src: remote, exclude: ["node_modules", "dist", "out", "target"] });
+      r = await cvUntil((x) => !!x.sync[label] && x.syncAllVisible && x.acts[label].includes("sync:sync"), "配置后出现同步按钮和工具栏 sync");
+      // 第一次同步：本机未提交的改动会被覆盖时先问
+      await cv("focus", game);
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && (x.sync[label].last !== null || x.sync[label].card !== null), "第一次同步结束或停下来");
+      if (r.sync[label].card === "dirty") {
+        await cv("syncAct", { root: game, action: "overwrite" });
+        r = await cvUntil((x) => idle(x) && x.sync[label].last !== null, "覆盖后同步完成");
+      }
+      assert.equal(r.sync[label].card, null, JSON.stringify(r.sync[label]));
+      assert.equal(sh(game, "rev-parse", "HEAD"), sh(remote, "rev-parse", "HEAD"), "本机和远程是同一个提交");
+
+      // 远程提交了：本机没动过 -> 直接同步，不问
+      await sleep(1100);
+      fs.writeFileSync(path.join(remote, "remote-only.txt"), "from remote\n");
+      sh(remote, "add", "-A");
+      sh(remote, "commit", "-q", "-m", "remote commit");
+      const last0 = r.sync[label].last!;
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && (x.sync[label].last ?? 0) > last0, "远程提交后直接同步");
+      assert.equal(sh(game, "log", "-1", "--format=%s"), "remote commit");
+      assert.ok(r.chips.some((c) => /^Sync· just now$/.test(c ?? "")), `操作条上写上次同步：${r.chips.join(" | ")}`);
+
+      // 本机改了文件、远程也改了：会被覆盖，问一句
+      await sleep(1100);
+      fs.writeFileSync(path.join(game, "remote-only.txt"), "edited here\n");
+      fs.writeFileSync(path.join(remote, "remote-only.txt"), "edited on remote\n");
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && x.sync[label].card === "dirty", "本机改过的文件要被覆盖：先问");
+      assert.match(r.sync[label].cardText, /1 file you changed here will be overwritten.*remote-only\.txt/);
+      if (process.env.GLV_SHOT_DIR) {
+        await vscode.commands.executeCommand("gitLogView.commit.focus");
+        await sleep(600);
+        await screenshot("sync-dirty-dark");
+      }
+      await cv("syncAct", { root: game, action: "overwrite" });
+      r = await cvUntil((x) => idle(x) && x.sync[label].card === null, "确认后覆盖并同步");
+      assert.equal(fs.readFileSync(path.join(game, "remote-only.txt"), "utf8"), "edited on remote\n");
+
+      // 本机提交了：远程没有 -> 不让同步；远程拉过去之后 Check Again 就能同步
+      await sleep(1100);
+      fs.writeFileSync(path.join(game, "local-only.txt"), "mine\n");
+      sh(game, "add", "local-only.txt");
+      sh(game, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "local only commit");
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && x.sync[label].card === "blocked", "本机有远程没有的提交：不让同步");
+      assert.match(r.sync[label].cardText, /Can't sync: 1 commit here isn't on this machine yet.*local only commit/);
+      if (process.env.GLV_SHOT_DIR) {
+        await sleep(400);
+        await screenshot("sync-blocked-dark");
+      }
+      assert.equal(fs.existsSync(path.join(game, "local-only.txt")), true, "没有同步，本机的提交还在");
+      sh(remote, "pull", "-q", "--no-rebase", game, sh(game, "branch", "--show-current"));
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && x.sync[label].card === null && sh(game, "log", "-1", "--format=%s") !== "", "远程拉过去后可以同步了");
+      assert.ok(sh(game, "log", "--format=%s").includes("local only commit"));
+
+      // 连不上 / 地址不对：一句原因
+      await api.syncs.useConfig(game, { src: path.join(path.dirname(game), "no-such-dir"), exclude: [] });
+      await cv("syncAct", { root: game, action: "sync" });
+      r = await cvUntil((x) => idle(x) && x.sync[label].card === "error", "远程目录不对：给出原因");
+      assert.match(r.sync[label].cardText, /Can't sync from this machine/);
+
+      // 工具栏 sync：有问题的跳过并标出来
+      await cv("syncAct", { root: game, action: "all" });
+      r = await cvUntil((x) => idle(x) && !!x.sync[label].attn, "全部同步：有问题的项目标出原因");
+      assert.equal(r.sync[label].attn, "can't connect");
+      if (process.env.GLV_SHOT_DIR) {
+        await cv("focus", []);
+        await sleep(600);
+        await screenshot("sync-overview-dark");
+      }
+    } finally {
+      await api.syncs.useConfig(game, undefined);
+      fs.rmSync(remote, { recursive: true, force: true });
+      await api.changes.refresh();
+    }
+  });
+
   await step("检测新版本：有新版本时工具栏出现更新按钮，已是最新时消失；安装包能从发布仓库取下来", async () => {
     const cv = (action: string, arg?: unknown): Promise<CommitReport> => api.commitView.testCommand(action, arg, 20000) as Promise<CommitReport>;
     const cvUntil = async (pred: (r: CommitReport) => boolean, what: string): Promise<CommitReport> => {

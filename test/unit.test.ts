@@ -38,6 +38,7 @@ import {
 import { GraphBuilder, type GraphRow } from "../src/shared/graph";
 import * as http from "node:http";
 import { maybeWelcome } from "../src/welcome";
+import { checkSync, hostName, parseItem, parseSrc, runSync } from "../src/sync";
 import { diffLines, merge3, splitLines, type Hunk } from "../src/shared/merge3";
 import { abortOperation, acceptSide, continueRebase, getOperation, inCommitOperation, listConflicts, readMergeInput, reopenConflict, saveResolved } from "../src/conflicts";
 import { downloadVsix, fetchRemoteVersion, githubRepo, gitUrls, isNewer, parseVersion, readRemoteFile } from "../src/update";
@@ -980,4 +981,86 @@ test("变基冲突：认出变基到谁、第几个提交；解决后用改过�
   await commitChanges(root, { message: pick!.message, changes: await getStatus(root), amend: false });
   assert.equal(await getOperation(root), null);
   assert.equal((await gitc(root, ["log", "-1", "--format=%s"])).trim(), "main change");
+});
+
+// ------------------------------------------------------------------ 从远程机器同步
+
+test("同步：解析远程地址、rsync 逐项输出", () => {
+  assert.deepEqual(parseSrc("luowj@luowj-mac:~/work/game-server"), { host: "luowj@luowj-mac", path: "~/work/game-server" });
+  assert.deepEqual(parseSrc("mac:/data/proj/"), { host: "mac", path: "/data/proj" });
+  assert.deepEqual(parseSrc("/tmp/proj"), { host: null, path: "/tmp/proj" });
+  assert.equal(parseSrc("luowj@mac"), null);
+  assert.equal(parseSrc("proj"), null);
+  assert.equal(hostName("luowj@luowj-mac:~/x"), "luowj-mac");
+  // macOS 自带的 openrsync 和 GNU rsync 的格式
+  assert.deepEqual(parseItem(">f+++++++ sub/b.txt"), ["A", "sub/b.txt"]);
+  assert.deepEqual(parseItem(">f.st...... src/a b.java"), ["M", "src/a b.java"]);
+  assert.deepEqual(parseItem("*deleting   old/g.txt"), ["D", "old/g.txt"]);
+  assert.equal(parseItem("*deleting old/"), null);
+  assert.equal(parseItem("cd+++++++++ sub/"), null);
+  assert.equal(parseItem(".d..t...... src/"), null);
+});
+
+test("同步：没风险直接同步；本机改过会被覆盖的文件要问；本机有远程没有的提交不让同步；排除的目录原样保留", async () => {
+  const base = tmpDir("glv-sync-");
+  const remote = path.join(base, "remote");
+  makeWorkRepo(remote);
+  isolateGitConfig(remote);
+  const local = path.join(base, "local");
+  fs.mkdirSync(path.join(local, "node_modules"), { recursive: true });
+  fs.writeFileSync(path.join(local, "node_modules", "keep.js"), "keep\n");
+  const cfg = { src: remote, exclude: ["node_modules", "dist"] };
+  // 远程还有没提交的改动：也一起同步过来
+  write(remote, "a.txt", "a-remote-wip\n");
+
+  // 第一次：本机还不是仓库，没风险
+  let c = await checkSync(local, cfg, null);
+  assert.equal(c.kind, "ok");
+  assert.ok(c.kind === "ok" && c.plan.added.includes("a.txt") && c.plan.gitData > 0);
+  let res = await runSync(local, cfg, c.kind === "ok" ? c.plan.total : 0);
+  let rec = res.record;
+  assert.equal(read(local, "a.txt"), "a-remote-wip\n");
+  assert.equal(fs.readFileSync(path.join(local, "node_modules", "keep.js"), "utf8"), "keep\n", "排除的目录不会被 --delete 删掉");
+  const tracked = async (): Promise<string[]> => (await getStatus(local)).filter((x) => x.status !== "?").map((x) => x.path);
+  assert.deepEqual(await tracked(), ["a.txt"], "远程没提交的改动也同步过来了");
+
+  // 远程提交、改文件：本机没动过 -> 直接同步（同步过来的未提交改动不算「你改的」）
+  await new Promise((r) => setTimeout(r, 1100));
+  write(remote, "b.txt", "b2\n");
+  await git(remote, ["commit", "-q", "-am", "remote work"]);
+  c = await checkSync(local, cfg, rec);
+  assert.equal(c.kind, "ok", JSON.stringify(c));
+  res = await runSync(local, cfg, c.kind === "ok" ? c.plan.total : 0);
+  rec = res.record;
+  assert.equal((await git(local, ["log", "-1", "--format=%s"])).trim(), "remote work");
+  assert.deepEqual(await tracked(), []);
+
+  // 本机改了一个文件，远程也改了它：会被覆盖，要问
+  await new Promise((r) => setTimeout(r, 1100));
+  write(local, "dir/c.txt", "c-local-edit\n");
+  write(remote, "dir/c.txt", "c-remote\n");
+  c = await checkSync(local, cfg, rec);
+  assert.equal(c.kind, "dirty");
+  assert.deepEqual(c.kind === "dirty" && c.files, ["dir/c.txt"]);
+  res = await runSync(local, cfg, c.kind === "dirty" ? c.plan.total : 0);
+  rec = res.record;
+  assert.equal(read(local, "dir/c.txt"), "c-remote\n");
+
+  // 本机提交了：远程没有这个提交 -> 不让同步
+  await new Promise((r) => setTimeout(r, 1100));
+  write(local, "local.txt", "mine\n");
+  await git(local, ["add", "local.txt"]);
+  await git(local, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "local only"]);
+  c = await checkSync(local, cfg, rec);
+  assert.equal(c.kind, "blocked");
+  assert.ok(c.kind === "blocked" && c.total === 1 && c.commits[0].subject === "local only");
+  // 远程把它拉过去之后就可以同步了
+  await git(remote, ["checkout", "--", "."]);
+  await git(remote, ["pull", "-q", "--ff-only", local, "main"]);
+  c = await checkSync(local, cfg, rec);
+  assert.notEqual(c.kind, "blocked", JSON.stringify(c));
+
+  // 远程目录不对：一句话说明
+  c = await checkSync(local, { src: path.join(base, "nope"), exclude: [] }, rec);
+  assert.equal(c.kind, "error");
 });

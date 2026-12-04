@@ -177,6 +177,31 @@ export interface ConflictFile {
   binary: boolean;
 }
 
+// ---------------------------------------------------------------- 从远程机器同步
+
+/** 同步停下来、需要你处理时的卡片 */
+export type SyncCard =
+  /** 你在本机改过、这次会被覆盖的文件 */
+  | { kind: "dirty"; files: string[] }
+  /** 本机有远程没有的提交：不能同步 */
+  | { kind: "blocked"; commits: { hash: string; subject: string }[]; total: number; pushed?: boolean; copied?: boolean }
+  | { kind: "error"; message: string; hint?: string; cmd?: string };
+
+export interface RepoSync {
+  src: string;
+  /** 远程机器名（user@host 里的 host） */
+  host: string;
+  /** 上次同步的时间（毫秒）；没同步过为 null */
+  last: number | null;
+  busy: "checking" | "running" | null;
+  pct: number;
+  card: SyncCard | null;
+  /** 全部同步时被跳过的原因 */
+  attn: string | null;
+}
+
+export type SyncAction = "sync" | "overwrite" | "cancel" | "configure" | "remove" | "push" | "copyPull";
+
 export interface RepoSnapshot {
   root: string;
   label: string;
@@ -196,6 +221,8 @@ export interface RepoSnapshot {
   op?: OpInfo | null;
   /** 冲突文件的详情（Merge Conflicts 分组里的文件） */
   conflicts?: ConflictFile[];
+  /** 配过「从远程机器同步」时有 */
+  sync?: RepoSync;
 }
 
 /** 项目行上的操作 */
@@ -239,6 +266,9 @@ export type CommitToHost =
   | { type: "opAction"; root: string; action: OpAction }
   /** 冲突文件上的操作：取你的 / 取他们的 / 打开合并编辑器 / 重新打开冲突 */
   | { type: "conflictAction"; root: string; paths: string[]; action: ConflictAction }
+  /** 从远程机器同步：单个项目的操作 / 工具栏的全部同步 */
+  | { type: "syncAction"; root: string; action: SyncAction }
+  | { type: "syncAll" }
   | { type: "testReport"; report: unknown };
 
 /** 扩展 -> 「提交」视图 webview */
@@ -249,6 +279,8 @@ export type CommitToWebview =
   | { type: "focus" }
   /** 聚焦这个项目并把光标放进提交信息框 */
   | { type: "focusRepo"; root: string }
+  /** 同步进度：只更新进度条，不重画 */
+  | { type: "syncProgress"; root: string; pct: number }
   /** 左边某个文件的差异是否开着：开着时单击别的文件直接切换差异 */
   | { type: "diffOpen"; open: boolean }
   | { type: "branches"; root: string; current: string | null; local: string[]; remote: string[] }

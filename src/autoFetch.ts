@@ -45,6 +45,8 @@ export class AutoFetcher implements vscode.Disposable {
     private readonly log: vscode.OutputChannel,
     /** 一轮 fetch 完：刷新改动列表（↓N） */
     private readonly fetched: () => void,
+    /** 这个项目正在从远程机器同步：先不 fetch，免得两边同时写 .git */
+    private readonly busy: (root: string) => boolean = () => false,
   ) {
     this.disposables.push(
       vscode.window.onDidChangeWindowState((s) => {
@@ -97,7 +99,7 @@ export class AutoFetcher implements vscode.Disposable {
     const worker = async (): Promise<void> => {
       for (let root = queue.shift(); root; root = queue.shift()) {
         const b = this.backoff.get(root);
-        if (!force && b && now < b.until) {
+        if (this.busy(root) || (!force && b && now < b.until)) {
           res.skipped.push(root);
           continue;
         }
